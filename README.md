@@ -1,4 +1,4 @@
-# Sky_View
+# Sky-View
 
 **See what is happening around the places you care about.**
 
