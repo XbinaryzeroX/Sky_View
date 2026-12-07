@@ -1913,3 +1913,58 @@ Verified:
 
 Not verified: the cable look over Indonesia (the smoke view opened on the Atlantic), cable picking, and the selected
 cable highlight in the app.
+
+## 2026-12-06: in-app check of the 2026-11-23 fixes
+
+Ran the built app (`dist` from 2026-12-03, which contains commit 6609a19e) through
+the smoke view route (`ATLAS_WATCH_SMOKE_VIEWS`). It used a throwaway profile and database, which were deleted afterwards, and live public feeds.
+No metered or keyed service was used. Screenshots: [docs/screenshots/app-verify-2026-12-06/](screenshots/app-verify-2026-12-06/).
+
+Verified in the running app:
+
+- **Aircraft colours on live ADS-B data:** 1,292 aircraft and 53 to 58 military records loaded. Airliners draw white and other aircraft blue around New York and
+  Washington. Military aircraft draw yellow (seen over central Java). Few yellow marks fall inside the U.S. views
+  because the military count in the HUD is worldwide.
+- **Camera tag decluttering in Midtown** (1.5 km and 3 km, pitched): 20 tags (the cap), 0 overlapping tag or card boxes
+  measured from the DOM. No picture cards appear at 1.5 km, as designed: cards start at 900 m.
+- **Smoothed cables over Java:** corners are rounded and ends meet the landing points. Picking works on the smoothed line:
+  3 of 3 points placed on a visible cable returned `way-1114900235`.
+- **Startup screen:** `#boot` was removed by the time the first view loaded.
+
+Not verified: the selected-cable highlight, the fade animation itself, simulated traffic on Google photoreal tiles
+(metered), the packaged installer and upgrades. Also seen: the imagery layer logged 58 tile failures over the run,
+leaving dark square gaps near the Java Sea. `titiler.terrascope.be` cancelled or failed 11 of 16 requests. Not investigated.
+
+## 2026-12-06: Sentinel-2 imagery gaps were Terrascope rate limiting
+
+The in-app check above left hard-edged light and dark squares over the Java Sea. The cause is on the publisher's side:
+`wmts.terrascope.be` answers bursts with `HTTP/1.0 429 Too Many Requests` from its load balancer (`Server: BigIP`),
+with no `Retry-After` and no CORS headers. The renderer therefore sees a bare `net::ERR_FAILED` and can't read the status.
+The per-origin cooldown in `feeds/http.ts` covers only main-process requests, so the app kept asking. Measured in the app: one
+Java view made 114 tile requests and 74 failed. A later run had 132 of 134 fail, and even a plain `fetch` of the same URLs from the page
+failed. curl from the same address got 429. Earlier that day, the same tiles returned 200 with correct CORS headers
+(`Access-Control-Allow-Origin: app://atlas`). Terrascope documents quotas and added rate limiting after a load surge
+([quotas](https://docs.terrascope.be/QuotasAndLimitations.html),
+[EODC forum](https://discuss.eodc.eu/t/living-planet-symlposium-terrascope-backend-load/389)). No WMTS number is published.
+My own probing that day (three smoke runs and a 96-tile curl burst) probably made the throttling worse.
+
+Change:
+
+- `src/shared/tileBreaker.ts` (new): `TileBreaker` pauses a host after at least 8 refusals that are at least half of the last 20
+  outcomes. The pause is 60 s and doubles on each repeat up to 15 min; a success resets it. `isRefusal` counts no status, 429 and 5xx,
+  but not 404.
+- `src/renderer/map/worldCover.ts`: one `sentinelBreaker` for both WorldCover years. Level 8+ tiles and the native-tile
+  fallback for the footprint record their outcome. While paused, they fail at once with a message naming the rate limit,
+  so the globe keeps the coarser imagery it already has instead of drawing raw squares. Cancelled requests are not counted.
+- `Globe.tsx`: the diagnostics include `sentinel` (paused, until, trips).
+
+Verified: `tests/tile-breaker.test.ts` (5 tests), typecheck, the full suite (118 files, 1,536 tests), and the production build
+with `ATLAS_WATCH_BUILTIN_KEYS` set to `{}` ("Built-in credential providers: none"). In the app, with a throwaway profile, a 900 km view over Java
+and then a move east, while Terrascope was throttling this address: the pause tripped once, `wmts.terrascope.be` saw 46 requests
+across both views (134 for one view before), and the Java Sea showed no hard-edged squares. Before and after:
+[docs/screenshots/sentinel-throttle-2026-12-06/](screenshots/sentinel-throttle-2026-12-06/).
+
+Not verified: the behaviour once the throttle lifts. Tiles that failed during a pause load again only when the globe
+requests them again, for example after the view moves. Also not verified: whether 46 requests per view stays under Terrascope's limit,
+which is unpublished. Not shown in the UI: the pause appears only in diagnostics, not as a notice on the map.
+

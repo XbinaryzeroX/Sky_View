@@ -111,6 +111,7 @@ import { clampBack, satFrameBack, wmsTime } from '../../shared/weatherTimeline';
 import { nextTiltPitch } from '../../shared/viewModes';
 import { createVectorImageryProvider, vectorStats, type VectorStats } from '../map/vectorTiles';
 import { createTerrariumTerrain, seaStats, TERRAIN_INFO, type TerrainStats } from '../map/terrain';
+import { sentinelBreaker } from '../map/worldCover';
 import { LayerRenderer } from '../map/layerRender';
 import { warningMapRecords, warningPickId } from '../map/warningGeometry';
 import { perimeterPickId } from '../map/perimeterGeometry';
@@ -1914,6 +1915,7 @@ export const Globe = forwardRef<GlobeHandle, Props>(function Globe(props, ref) {
           usgs: { ...usgsStats },
           models: { ...modelStats, textureBytes: [...modelStats.textureBytes], pack: { ...packStats }, geoid: { ...geoidStats } },
           sea: { ...seaStats, unavailableTiles: [...seaStats.unavailableTiles].slice(-20) },
+          sentinel: sentinelBreaker.state(Date.now()),
           buildings: { ...(buildingsRef.current?.stats ?? { tilesLoaded: 0, buildingsDrawn: 0, lastError: null, visible: false, baseSpreadM: null, baseFallbacks: 0 }), enabled: propsRef.current.settings.buildings3d, maxCameraM: BUILDINGS_MAX_CAMERA_M },
           geoSat: { enabled: propsRef.current.settings.geoSatEnabled, product: propsRef.current.settings.geoSatProduct, frames: Object.fromEntries([...geoLayersRef.current].map(([id, g]) => [id, g.key.split('|')[1] ?? null])), ...geoStatsRef.current, layers: geoLayersRef.current.size },
           missingRequirement:
