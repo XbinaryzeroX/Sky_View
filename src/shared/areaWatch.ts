@@ -73,8 +73,23 @@ export interface CompiledAreaWatch {
 export function compileAreaWatch(annotation: AnnotationDocument, input: AreaWatchRuleInput, budget?: AnnotationAreaValidationBudget): CompiledAreaWatch {
   // Persisted rules also carry timestamps; keep IPC input strict while compiling only rule inputs.
   const rule = areaWatchRuleInputSchema.parse({ areaId: input.areaId, minMagnitude: input.minMagnitude, enabled: input.enabled });
+  if (annotation && annotation.id !== rule.areaId) throw new Error('Area watch rule does not match the annotation ID.');
+  const area = compileWatchGeometry(annotation, budget);
+  return Object.freeze({ ...area, minMagnitude: rule.minMagnitude, enabled: rule.enabled });
+}
+
+/** The frozen polygon of a drawn area, shared by earthquake and traffic watches. */
+export interface WatchGeometry {
+  readonly areaId: string;
+  readonly areaName: string;
+  readonly vertexCount: number;
+  readonly bbox: readonly [number, number, number, number];
+  readonly geometry: Polygon;
+}
+
+export function compileWatchGeometry(annotation: AnnotationDocument, budget?: AnnotationAreaValidationBudget): WatchGeometry {
   if (!annotation || annotation.kind !== 'area') throw new Error('An area watch requires an existing area annotation.');
-  if (annotation.id !== rule.areaId) throw new Error('Area watch rule does not match the annotation ID.');
+  areaId.parse(annotation.id);
   const name = boundedText(120).parse(annotation.name);
   const points = annotationAreaPoints(annotation.points, budget);
   if (points.some(([, lat]) => Math.abs(lat) === 90)) throw new Error('Watch areas touching a pole are unsupported; use an area away from the poles.');
@@ -91,11 +106,11 @@ export function compileAreaWatch(annotation: AnnotationDocument, input: AreaWatc
   Object.freeze(ring);
   const geometry: Polygon = { type: 'Polygon', coordinates: [ring] };
   Object.freeze(geometry.coordinates); Object.freeze(geometry);
-  return Object.freeze({ areaId: rule.areaId, areaName: name, minMagnitude: rule.minMagnitude, enabled: rule.enabled, vertexCount: points.length, bbox: Object.freeze([minLon, minLat, maxLon, maxLat] as const), geometry });
+  return Object.freeze({ areaId: annotation.id, areaName: name, vertexCount: points.length, bbox: Object.freeze([minLon, minLat, maxLon, maxLat] as const), geometry });
 }
 
 /** Boundary is included, including equivalent +180/-180 positions. No spatial tolerance. */
-export function areaWatchContains(area: CompiledAreaWatch, lat: number, lon: number): boolean {
+export function areaWatchContains(area: Pick<WatchGeometry, 'bbox' | 'geometry'>, lat: number, lon: number): boolean {
   if (!isValidLat(lat) || !isValidLon(lon)) return false;
   const [minLon, minLat, maxLon, maxLat] = area.bbox;
   if (lat < minLat || lat > maxLat) return false;

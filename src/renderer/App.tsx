@@ -12,7 +12,11 @@ import { describeFeedDiff, isAlertCountable, supersededAlertIds } from '../share
 import { monitoringEvidence, severityRank } from '../shared/monitoring';
 import { replayDisplayRecords } from '../shared/timeline';
 import type { AlertSeverity, AppSnapshot, SavedLocation, Settings } from '../shared/types';
-import type { AreaWatchEvent } from '../shared/areaWatch';
+import { compileWatchGeometry, areaWatchContains, type AreaWatchEvent } from '../shared/areaWatch';
+import { EMPTY_TRAFFIC_STATE, TRAFFIC_KIND_NOUN, type TrafficWatchEvent, type TrafficWatchState } from '../shared/trafficWatch';
+import type { IncidentQuery, IncidentReport } from '../shared/incident';
+import { IncidentPanel, type IncidentStart } from './components/IncidentPanel';
+import type { GeoRecord } from '../shared/layers';
 import { AiDialog } from './components/AiDialog';
 import { BriefingDialog } from './components/BriefingDialog';
 import { FreshnessChip, Modal } from './components/common';
@@ -175,6 +179,8 @@ export function App() {
   const [askPending, setAskPending] = useState<string | null>(null);
   const receiverRing = useSyncExternalStore(receiverOverlay.subscribe, receiverOverlay.get);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const annotationsRef = useRef<Annotation[]>([]);
+  annotationsRef.current = annotations;
   const [views, setViews] = useState<SavedView[]>([]);
   const [toolsOpen, setToolsOpen] = useState(false);
   // Recent imagery and Map tools share the right-hand slot; the draped image stays when the panel closes.
@@ -237,11 +243,44 @@ export function App() {
   };
   const [playbackOn, setPlaybackOn] = useState(false);
   const [rawPlaybackFrame, setPlaybackFrame] = useState<PlaybackFrame | null>(null);
+  // Incident replay: the recorded frame limited to one area, with vehicle names and that area's fire detections.
+  const [incidentPlay, setIncidentPlay] = useState<{ query: IncidentQuery; report: IncidentReport } | null>(null);
+  const [incidentPanel, setIncidentPanel] = useState<{ start: IncidentStart | null } | null>(null);
+  const [trafficState, setTrafficState] = useState<TrafficWatchState>(EMPTY_TRAFFIC_STATE);
+  const incidentFilter = useMemo(() => {
+    if (!incidentPlay) return null;
+    const { query, report } = incidentPlay;
+    const names = new Map(report.objects.map((o) => [`${o.layer}\0${o.rid}`, o.label === o.rid ? null : o.label]));
+    let inside: (lat: number, lon: number) => boolean;
+    const area = query.areaId ? annotationsRef.current.find((a) => a.id === query.areaId) : null;
+    try {
+      const g = area ? compileWatchGeometry(area) : null;
+      const [w, s0, e, n] = report.box;
+      inside = g ? (lat, lon) => areaWatchContains(g, lat, lon) : (lat, lon) => lat >= s0 && lat <= n && (w <= e ? lon >= w && lon <= e : lon >= w || lon <= e);
+    } catch { const [w, s0, e, n] = report.box; inside = (lat, lon) => lat >= s0 && lat <= n && (w <= e ? lon >= w && lon <= e : lon >= w || lon <= e); }
+    return { inside, names, fires: report.fires };
+  }, [incidentPlay]);
   const playbackFrame = useMemo(() => rawPlaybackFrame && ({
     ...rawPlaybackFrame,
+    points: incidentFilter
+      ? rawPlaybackFrame.points.filter((p) => incidentFilter.inside(p.lat, p.lon)).map((p) => {
+        const label = incidentFilter.names.get(`${p.layer}\0${p.rid}`);
+        return label ? { ...p, label } : p;
+      })
+      : rawPlaybackFrame.points,
     nws: { ...rawPlaybackFrame.nws, records: replayDisplayRecords(rawPlaybackFrame.nws.records, a => a.sent) },
     usgs: { ...rawPlaybackFrame.usgs, records: replayDisplayRecords(rawPlaybackFrame.usgs.records, q => q.updated) },
-  }), [rawPlaybackFrame]);
+  }), [rawPlaybackFrame, incidentFilter]);
+  const incidentFires = useMemo((): GeoRecord[] | null => {
+    if (!incidentFilter || !rawPlaybackFrame) return null;
+    const at = rawPlaybackFrame.t;
+    // A detection shows from its overpass time on; it was published later (shown in its details).
+    return incidentFilter.fires.filter((f) => f.acquiredAt <= at).map((f) => ({
+      id: f.id, lat: f.lat, lon: f.lon, altM: null, heading: null, speedKts: null, label: f.label, category: 'Recorded detection',
+      observedAt: f.acquiredAt, sourceUrl: 'https://firms.modaps.eosdis.nasa.gov/map/', source: f.source,
+      props: { frpMW: f.frpMW, downloadedAt: f.retrievedAt },
+    }));
+  }, [incidentFilter, rawPlaybackFrame]);
   const [initialCursor, setInitialCursor] = useState<string | null>(null);
   const [replaySession, setReplaySession] = useState(0);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -340,6 +379,7 @@ export function App() {
     }
   }, [page]);
   const exitPlayback = () => {
+    setIncidentPlay(null);
     setPlaybackOn(false);
     setPlaybackFrame(null);
     setReplaySelection(null);
@@ -374,7 +414,7 @@ export function App() {
   useEffect(() => {
     const open = [leftFloat, dataOpen && 'data', toolsOpen && 'tools', diagOpen && 'diagnostics',
       creditsOpen && 'credits', keyboardOpen && 'keyboard', playbackMenu && 'playback-menu', historyOpen && 'history',
-      page !== 'globe' && !widePage && 'page', bellOpen && 'notifications'].filter((value): value is string => typeof value === 'string');
+      page !== 'globe' && !widePage && 'page', bellOpen && 'notifications', incidentPanel && 'incident'].filter((value): value is string => typeof value === 'string');
     floatingStack.current = [...floatingStack.current.filter(key => open.includes(key)), ...open.filter(key => !floatingStack.current.includes(key))];
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || dialog || form || widePage || !floatingStack.current.length) return;
@@ -390,12 +430,13 @@ export function App() {
       else if (top === 'keyboard') setKeyboardOpen(false);
       else if (top === 'playback-menu') setPlaybackMenu(false);
       else if (top === 'history') setHistoryOpen(false);
+      else if (top === 'incident') setIncidentPanel(null);
       else if (top === 'page') setPage('globe');
       else setLeftFloat(null);
     };
     window.addEventListener('keydown', onEscape, true);
     return () => window.removeEventListener('keydown', onEscape, true);
-  }, [leftFloat, dataOpen, toolsOpen, diagOpen, creditsOpen, keyboardOpen, playbackMenu, historyOpen, page, widePage, dialog, form, bellOpen]);
+  }, [leftFloat, dataOpen, toolsOpen, diagOpen, creditsOpen, keyboardOpen, playbackMenu, historyOpen, page, widePage, dialog, form, bellOpen, incidentPanel]);
   const getDiag = useCallback(() => globeRef.current?.getDiagnostics() ?? null, []);
   const getHeading = useCallback(() => globeRef.current?.getCamera()?.heading ?? null, []);
   const getTilted = useCallback(() => isTilted(globeRef.current?.getCamera()?.pitch), []);
@@ -721,6 +762,38 @@ export function App() {
     setAnnotations((prev) => prev.map((x) => (x.id === a.id ? a : x)));
     void api.putAnnotation(a).catch((e) => setToast(errorText(e)));
   };
+  const openTrafficNotice = (event: TrafficWatchEvent) => {
+    if (playbackOn) exitPlayback();
+    setPage('globe');
+    globeRef.current?.focus(event.lat, event.lon, 30);
+    const layer = event.layer as LayerId;
+    if (layerSnapsRef.current[layer]?.records.some((r) => r.id === event.rid)) setRecordSel({ layer, id: event.rid });
+    setBellOpen(false);
+    if (!event.read) void api.trafficWatchRead([event.id]).then(setTrafficState).catch((error) => setToast(errorText(error)));
+  };
+  const replayNotice = (event: TrafficWatchEvent) => {
+    const at = Date.parse(event.detectedAt);
+    setBellOpen(false);
+    setIncidentPanel({ start: { areaId: event.areaId, from: new Date(at - 30 * 60_000).toISOString(), to: new Date(Math.min(Date.now(), at + 30 * 60_000)).toISOString() } });
+    if (!event.read) void api.trafficWatchRead([event.id]).then(setTrafficState).catch(() => {});
+  };
+  const openTrafficRef = useRef(openTrafficNotice);
+  openTrafficRef.current = openTrafficNotice;
+  useEffect(() => {
+    let live = true;
+    const load = () => void api.trafficWatchState().then((s) => { if (live) setTrafficState(s); }).catch(() => {});
+    load();
+    const off = api.onTrafficWatch((msg) => {
+      if (msg.type === 'changed') load();
+      else void api.trafficWatchState().then((s) => {
+        if (!live) return;
+        setTrafficState(s);
+        const ev = s.events.find((e) => e.id === msg.eventId);
+        if (ev) openTrafficRef.current(ev);
+      }).catch(() => {});
+    });
+    return () => { live = false; off(); };
+  }, []);
   const markAreaMatchesRead = (ids: string[]) => {
     if (ids.length) void api.readAreaWatchEvents(ids).catch((error) => setToast(errorText(error)));
   };
@@ -813,6 +886,8 @@ export function App() {
     rail: 'Trains: MTA; SEPTA; MDOT MTA; Translink (CC BY 4.0); Fintraffic / digitraffic.fi, CC BY 4.0; Renfe (CC BY 4.0); Entur (NLOD); KTMB via data.gov.my (CC BY 4.0); gtfs-data.jp (CC0)',
     bikeshare: 'Bike share: Lyft systems (data licence agreements); Oslo, Bergen, Trondheim Bysykkel (NLOD); AMBici (CC0)',
     wildlife: 'Wildlife: iNaturalist contributors (CC0 / CC BY / CC BY-SA per record)',
+    radio: 'Radio stations: Radio Browser (public domain directory)',
+    radioLive: 'Scanner and air-traffic radio: Radio Browser (public domain directory); audio from volunteer relays',
     airQuality: 'AQHI: Environment and Climate Change Canada',
     conflicts: 'Violence in the news: The GDELT Project',
     streetPhotos: 'Street photos: © KartaView contributors (CC BY-SA 4.0); Panoramax contributors',
@@ -973,7 +1048,9 @@ export function App() {
   const categories = [...new Set(snap.locations.map((l) => l.category).filter(Boolean))].sort();
   const areaMatches = snap.areaWatches.events;
   const unreadAreaMatches = areaMatches.filter((event) => !event.read);
-  const bellCount = notifications.length + unreadAreaMatches.length;
+  const trafficNotices = trafficState.events;
+  const unreadTraffic = trafficNotices.filter((e) => !e.read);
+  const bellCount = notifications.length + unreadAreaMatches.length + unreadTraffic.length;
   const selectedLocationId = selection?.kind === 'location' ? selection.id : null;
   const searchMode = placeSearchMode(snap.settings.basemap, googleOwnKey, selectedYear);
   const zoneOnly = globeAlerts.filter((a) => !a.geometry).length;
@@ -1139,7 +1216,7 @@ export function App() {
           {bellOpen && (
             <div className="bell-pop">
               <div className="diag-sub">{playbackOn ? 'Current notifications' : 'Notifications'}</div>
-              {notifications.length === 0 && !areaMatches.length ? <p className="muted small">Nothing needs attention in the loaded data.</p> : null}
+              {notifications.length === 0 && !areaMatches.length && !trafficNotices.length ? <p className="muted small">Nothing needs attention in the loaded data.</p> : null}
               <ul className="rec-list">
                 {notifications.map((n) => (
                   <li key={n.key}>
@@ -1151,6 +1228,20 @@ export function App() {
                   </li>
                 ))}
               </ul>
+              {trafficNotices.length > 0 && <>
+                <div className="diag-sub">Area traffic watches</div>
+                {unreadTraffic.length > 0 && <button type="button" className="link-btn" onClick={() => void api.trafficWatchRead(unreadTraffic.map((e) => e.id)).then(setTrafficState).catch((error) => setToast(errorText(error)))}>Mark all traffic notices read</button>}
+                <ul className="rec-list">
+                  {trafficNotices.slice(0, areaMatchLimit).map((event) => <li key={event.id} className="traffic-notice">
+                    <button className="rec-item" onClick={() => openTrafficNotice(event)}>
+                      <span className="tag">{event.read ? 'Seen' : 'New'}</span>
+                      <span className="rec-title">{TRAFFIC_KIND_NOUN[event.kind]} · {event.label} · {event.areaName}</span>
+                      <span className="rec-meta">{event.detail ? `${event.detail} · ` : ''}{localTime(event.detectedAt)}</span>
+                    </button>
+                    <button type="button" className="link-btn small" onClick={() => replayNotice(event)} aria-label={`Replay ${event.areaName} around ${localTime(event.detectedAt)}`}>Replay</button>
+                  </li>)}
+                </ul>
+              </>}
               {areaMatches.length > 0 && <>
                 <div className="diag-sub">Saved area matches</div>
                 {unreadAreaMatches.length > 0 && <button type="button" className="link-btn" onClick={() => markAreaMatchesRead(unreadAreaMatches.map((event) => event.id))}>Mark all area matches read</button>}
@@ -1285,6 +1376,7 @@ export function App() {
             sentinelOverlay={page === 'globe' ? sentinelOverlay : null}
             playback={playbackOn ? playbackFrame : null}
             playbackActive={playbackOn}
+            incidentFires={playbackOn ? incidentFires : null}
             google3dKey={google3dKey}
             imageryKeys={imageryKeys}
             onProviderError={setToast}
@@ -1526,6 +1618,7 @@ export function App() {
           {playbackMenu && !widePage && (
             <FloatingPanel className="playback-menu" title="Playback / History" onClose={() => setPlaybackMenu(false)}>
               <button className="btn" onClick={() => { if (playbackOn) exitPlayback(); else startPlayback(); setPlaybackMenu(false); }}>{playbackOn ? 'Exit playback' : 'Replay recorded data'}</button>
+              <button className="btn" onClick={() => { setIncidentPanel({ start: null }); setPlaybackMenu(false); setLeftFloat(null); }}>Replay an incident (area and time)</button>
               <button className="btn" onClick={() => { if (playbackOn) exitPlayback(); setHistoryOpen(!historyOpen); setPlaybackMenu(false); setLeftFloat(null); setDataOpen(false); setToolsOpen(false); setDiagOpen(false); setPage('globe'); }}>Event history</button>
             </FloatingPanel>
           )}
@@ -1578,6 +1671,12 @@ export function App() {
                 onSave: api.putAreaWatch,
                 onRemove: api.deleteAreaWatch,
               }}
+              trafficWatch={{
+                state: trafficState,
+                onSave: async (rule) => setTrafficState(await api.trafficWatchPut(rule)),
+                onRemove: async (areaId) => setTrafficState(await api.trafficWatchRemove(areaId)),
+                onReplay: (areaId) => setIncidentPanel({ start: { areaId, from: new Date(Date.now() - 3 * 3600_000).toISOString(), to: new Date().toISOString() } }),
+              }}
               onAnnotationsImported={setAnnotations}
               getStreetViewCenter={() => globeRef.current?.getMapCenter() ?? null}
               onAnnotationDelete={(id) => {
@@ -1605,7 +1704,28 @@ export function App() {
               playbackActive={playbackOn}
             />
           )}
-          {playbackOn && <PlaybackBar key={replaySession} initialCursor={initialCursor} onCursor={setCursor} onFrame={setPlaybackFrame} onExit={exitPlayback} />}
+          {playbackOn && <PlaybackBar key={replaySession} initialCursor={initialCursor} onCursor={setCursor} onFrame={setPlaybackFrame} onExit={exitPlayback}
+            window={incidentPlay ? { from: incidentPlay.report.from, to: incidentPlay.report.to } : null} scopeLabel={incidentPlay ? incidentPlay.report.areaName : null} />}
+          {incidentPanel && !widePage && <IncidentPanel key={JSON.stringify(incidentPanel.start)}
+            areas={annotations.filter((a) => a.kind === 'area')}
+            initial={incidentPanel.start}
+            getViewBox={() => lastViewRef.current?.bbox ?? null}
+            playing={!!incidentPlay && playbackOn}
+            onPlay={(query, report) => {
+              // Open at the first recorded stretch: the window may begin long before anything was recorded there.
+              startPlayback(report.coverage.spans[0]?.from ?? report.from);
+              setIncidentPlay({ query, report });
+              setIncidentPanel((p) => p);
+              const [w, s0, e, n] = report.box;
+              const lon = w <= e ? (w + e) / 2 : ((w + e + 360) / 2 > 180 ? (w + e + 360) / 2 - 360 : (w + e + 360) / 2);
+              globeRef.current?.focus((s0 + n) / 2, lon, Math.max(20, ((n - s0) * 111) / 2));
+            }}
+            onStopPlay={exitPlayback}
+            onSeek={(t, lat, lon) => {
+              if (incidentPlay && playbackOn) setInitialCursor(t);
+              if (lat !== null && lon !== null) globeRef.current?.focus(lat, lon, 25);
+            }}
+            onClose={() => { setIncidentPanel(null); if (incidentPlay) exitPlayback(); }} />}
           {!playbackOn && unavailableImageryDates.length > 0 && <div className="pick-banner" role="status">
             Saved imagery date unavailable in the current catalog ({unavailableImageryDates.map(date => date || 'unspecified').join(', ')}). Choose another date in Layers → Imagery.
           </div>}

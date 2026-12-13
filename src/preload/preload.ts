@@ -48,11 +48,29 @@ const C = {
   launchesTimeline: 'launches:timeline',
   voiceTranscribe: 'voice:transcribe',
   radioSearch: 'radio:search',
+  receiverList: 'receiver:list',
+  receiverSave: 'receiver:save',
+  receiverRemove: 'receiver:remove',
+  receiverTest: 'receiver:test',
   sentinelSearch: 'imagery:sentinelSearch',
   sentinelRender: 'imagery:sentinelRender',
   askPlanet: 'ask:planet',
   mcpStatus: 'mcp:status',
   recordingStatus: 'recording:status',
+  trafficWatchState: 'trafficWatch:state',
+  trafficWatchPut: 'trafficWatch:put',
+  trafficWatchRemove: 'trafficWatch:remove',
+  trafficWatchRead: 'trafficWatch:read',
+  trafficWatchChanged: 'trafficWatch:changed',
+  incidentReport: 'incident:report',
+  incidentExport: 'incident:export',
+  dongleGet: 'dongle:get',
+  dongleSave: 'dongle:save',
+  dongleTest: 'dongle:test',
+  dongleTune: 'dongle:tune',
+  dongleStop: 'dongle:stop',
+  dongleStatus: 'dongle:status',
+  trafficWatchOpen: 'trafficWatch:open',
   sdrReceiver: 'sdr:receiver',
   annotationsChanged: 'annotations:changed',
   weatherWind: 'weather:wind',
@@ -159,11 +177,41 @@ const api = {
   launchTimeline: (id: string) => ipcRenderer.invoke(C.launchesTimeline, id),
   voiceTranscribe: (audio: Uint8Array, mime: string) => ipcRenderer.invoke(C.voiceTranscribe, audio, mime),
   radioSearch: (q: unknown) => ipcRenderer.invoke(C.radioSearch, q),
+  receiverList: () => ipcRenderer.invoke(C.receiverList),
+  receiverSave: (c: unknown) => ipcRenderer.invoke(C.receiverSave, c),
+  receiverRemove: (id: string) => ipcRenderer.invoke(C.receiverRemove, id),
+  receiverTest: (id: string) => ipcRenderer.invoke(C.receiverTest, id),
   sentinelSearch: (box: unknown, maxCloud: number) => ipcRenderer.invoke(C.sentinelSearch, box, maxCloud),
   sentinelRender: (sceneId: string, box: unknown) => ipcRenderer.invoke(C.sentinelRender, sceneId, box),
   askPlanet: (question: string, view: unknown) => ipcRenderer.invoke(C.askPlanet, question, view),
   mcpStatus: () => ipcRenderer.invoke(C.mcpStatus),
   recordingStatus: () => ipcRenderer.invoke(C.recordingStatus),
+  trafficWatchState: () => ipcRenderer.invoke(C.trafficWatchState),
+  trafficWatchPut: (rule: unknown) => ipcRenderer.invoke(C.trafficWatchPut, rule),
+  trafficWatchRemove: (areaId: string) => ipcRenderer.invoke(C.trafficWatchRemove, areaId),
+  trafficWatchRead: (ids: string[]) => ipcRenderer.invoke(C.trafficWatchRead, ids),
+  incidentReport: (q: unknown) => ipcRenderer.invoke(C.incidentReport, q),
+  incidentExport: (q: unknown, format: 'html' | 'pdf') => ipcRenderer.invoke(C.incidentExport, q, format),
+  dongleGet: () => ipcRenderer.invoke(C.dongleGet),
+  dongleSave: (settings: unknown) => ipcRenderer.invoke(C.dongleSave, settings),
+  dongleTest: () => ipcRenderer.invoke(C.dongleTest),
+  dongleTune: (t: unknown) => ipcRenderer.invoke(C.dongleTune, t),
+  dongleStop: () => ipcRenderer.invoke(C.dongleStop),
+  onDongleStatus: (cb: (status: unknown) => void) => {
+    const listener = (_e: IpcRendererEvent, status: unknown) => cb(status);
+    ipcRenderer.on(C.dongleStatus, listener);
+    return () => { ipcRenderer.removeListener(C.dongleStatus, listener); };
+  },
+  onTrafficWatch: (cb: (msg: { type: 'changed' } | { type: 'open'; eventId: string }) => void) => {
+    const changed = () => cb({ type: 'changed' });
+    const open = (_e: IpcRendererEvent, eventId: unknown) => { if (typeof eventId === 'string' && eventId.length <= 80) cb({ type: 'open', eventId }); };
+    ipcRenderer.on(C.trafficWatchChanged, changed);
+    ipcRenderer.on(C.trafficWatchOpen, open);
+    return () => {
+      ipcRenderer.removeListener(C.trafficWatchChanged, changed);
+      ipcRenderer.removeListener(C.trafficWatchOpen, open);
+    };
+  },
   sdrReceiver: () => ipcRenderer.invoke(C.sdrReceiver),
   onAnnotationsChanged: (cb: () => void) => {
     const listener = () => cb();

@@ -101,12 +101,31 @@ export function setRadioRelay(fn: (id: string, signal: AbortSignal | null) => Pr
   radioRelay = fn;
 }
 
+/** The customer's own receiver relay (main/receiverRadio.ts). */
+let receiverRelay: ((id: string, signal: AbortSignal | null) => Promise<Response>) | null = null;
+export function setReceiverRelay(fn: (id: string, signal: AbortSignal | null) => Promise<Response>): void {
+  receiverRelay = fn;
+}
+
+/** The customer's own dongle through rtl_tcp (main/dongle.ts). */
+let dongleRelay: ((token: string, signal: AbortSignal | null) => Response) | null = null;
+export function setDongleRelay(fn: (token: string, signal: AbortSignal | null) => Response): void {
+  dongleRelay = fn;
+}
+
 export function serveAppProtocol(rendererRoot: string): void {
   protocol.handle(APP_SCHEME, async (request) => {
     const url = new URL(request.url);
     if (url.host !== APP_HOST) return new Response('Not found', { status: 404 });
     const radio = url.pathname.match(/^\/radio-stream\/([0-9a-f-]{36})$/);
     if (radio) return radioRelay ? radioRelay(radio[1], request.signal ?? null).catch(() => new Response('The station could not be reached.', { status: 502 })) : new Response('Not found', { status: 404 });
+    const rx = url.pathname.match(/^\/receiver-stream\/(rx-[0-9a-f]{12})$/);
+    if (rx) return receiverRelay ? receiverRelay(rx[1], request.signal ?? null).catch(() => new Response('The receiver could not be reached.', { status: 502 })) : new Response('Not found', { status: 404 });
+    const dg = url.pathname.match(/^\/dongle-stream\/(dg-[0-9a-f]{16})$/);
+    if (dg) {
+      if (!dongleRelay) return new Response('Not found', { status: 404 });
+      try { return dongleRelay(dg[1], request.signal ?? null); } catch { return new Response('The dongle could not be played.', { status: 502 }); }
+    }
     const file = resolveInside(rendererRoot, url.pathname);
     if (!file) return new Response('Forbidden', { status: 403 });
     try {

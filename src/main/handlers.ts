@@ -1,7 +1,11 @@
+import { createDongle, type Dongle } from './dongle';
+import { incidentReport } from './incident';
+import { incidentBriefingHtml } from '../shared/incident';
 // IPC request handlers. Every request is validated against the schema for
 // its channel before any work happens. No Electron imports here so the
 // handlers can be tested directly; platform services are injected.
 
+import { EMPTY_TRAFFIC_STATE } from '../shared/trafficWatch';
 import type { MarketService } from './markets';
 import type { LemmyService } from './lemmy';
 import { parseRouteset } from '../shared/route';
@@ -10,6 +14,7 @@ import { createFlightPathLookup } from './flightPathLookup';
 import { createLaunchTimelineLookup } from './launchTimelineLookup';
 import { createVoiceTranscriber } from './voice';
 import { createRadio } from './radio';
+import { createReceiverRadio, type ReceiverRadio } from './receiverRadio';
 import { SentinelService } from './sentinel';
 import { parseReceiverJson, receiverJsonUrl } from '../shared/sdrCoverage';
 import { createAskPlanet } from './askPlanet';
@@ -62,6 +67,10 @@ export interface ExtraServices {
   userAgent?: () => string;
   /** Radio Browser search and relay (shared with the app:// protocol handler). */
   radio?: ReturnType<typeof createRadio>;
+  /** The customer's own receiver streams (shared with the app:// protocol handler). */
+  receiver?: ReceiverRadio;
+  /** The customer's own USB dongle through rtl_tcp (shared with the app:// protocol handler). */
+  dongle?: Dongle;
   /** Local AI agent (MCP) bridge; null when the platform has none (tests). */
   mcp?: { status(enabled: boolean): McpStatus; runtime: string | null } | null;
 }
@@ -77,6 +86,8 @@ export function createHandlers(core: AppCore, store: AtlasStore, fetchJson: Fetc
   const wind = createWindService(fetchText, fetchBytes, () => extra.userAgent?.() ?? 'SkyView (desktop monitoring app)');
   const flightPath = createFlightPathLookup(fetchJson, () => extra.userAgent?.() ?? 'SkyView (desktop monitoring app)');
   const radio = extra.radio ?? createRadio(fetchJson, () => extra.userAgent?.() ?? 'SkyView (desktop monitoring app)');
+  const dongle = extra.dongle ?? createDongle(store);
+  const receiver = extra.receiver ?? createReceiverRadio(store, () => extra.userAgent?.() ?? 'SkyView (desktop monitoring app)');
   const sentinel = new SentinelService(fetchJson, fetchBytes, extra.userAgent?.() ?? 'SkyView (desktop monitoring app)');
   const ask = createAskPlanet({
     fetchJson,
@@ -340,6 +351,73 @@ export function createHandlers(core: AppCore, store: AtlasStore, fetchJson: Fetc
     [IPC.radioSearch]: (a) => {
       const [q] = validateIpcArgs(IPC.radioSearch, a);
       return radio.search(q);
+    },
+    [IPC.trafficWatchState]: (a) => {
+      validateIpcArgs(IPC.trafficWatchState, a);
+      return extra.layers?.trafficWatch.state() ?? EMPTY_TRAFFIC_STATE;
+    },
+    [IPC.trafficWatchPut]: (a) => {
+      const [rule] = validateIpcArgs(IPC.trafficWatchPut, a);
+      need(extra.layers, 'Traffic watches').trafficWatch.put(rule);
+      return extra.layers!.trafficWatch.state();
+    },
+    [IPC.trafficWatchRemove]: (a) => {
+      const [areaId] = validateIpcArgs(IPC.trafficWatchRemove, a);
+      need(extra.layers, 'Traffic watches').trafficWatch.remove(areaId);
+      return extra.layers!.trafficWatch.state();
+    },
+    [IPC.trafficWatchRead]: (a) => {
+      const [ids] = validateIpcArgs(IPC.trafficWatchRead, a);
+      need(extra.layers, 'Traffic watches').trafficWatch.read(ids);
+      return extra.layers!.trafficWatch.state();
+    },
+    [IPC.incidentReport]: (a) => {
+      const [q] = validateIpcArgs(IPC.incidentReport, a);
+      return incidentReport(store, q, new Date());
+    },
+    [IPC.incidentExport]: (a) => {
+      const [q, format] = validateIpcArgs(IPC.incidentExport, a);
+      const report = incidentReport(store, q, new Date());
+      const html = incidentBriefingHtml(report);
+      const name = `sky-view-incident-${report.from.slice(0, 16).replace(/[:T]/g, '-')}`;
+      if (format === 'pdf') return platform.savePdfFromHtml(`${name}.pdf`, html);
+      return platform.saveTextFile(`${name}.html`, [{ name: 'HTML', extensions: ['html'] }], html);
+    },
+    [IPC.dongleGet]: (a) => {
+      validateIpcArgs(IPC.dongleGet, a);
+      return dongle.get();
+    },
+    [IPC.dongleSave]: (a) => {
+      const [settings] = validateIpcArgs(IPC.dongleSave, a);
+      return dongle.save(settings);
+    },
+    [IPC.dongleTest]: (a) => {
+      validateIpcArgs(IPC.dongleTest, a);
+      return dongle.test();
+    },
+    [IPC.dongleTune]: (a) => {
+      const [t] = validateIpcArgs(IPC.dongleTune, a);
+      return dongle.tune(t);
+    },
+    [IPC.dongleStop]: (a) => {
+      validateIpcArgs(IPC.dongleStop, a);
+      return dongle.stop();
+    },
+    [IPC.receiverList]: (a) => {
+      validateIpcArgs(IPC.receiverList, a);
+      return receiver.list();
+    },
+    [IPC.receiverSave]: (a) => {
+      const [c] = validateIpcArgs(IPC.receiverSave, a);
+      return receiver.save(c);
+    },
+    [IPC.receiverRemove]: (a) => {
+      const [id] = validateIpcArgs(IPC.receiverRemove, a);
+      return receiver.remove(id);
+    },
+    [IPC.receiverTest]: (a) => {
+      const [id] = validateIpcArgs(IPC.receiverTest, a);
+      return receiver.test(id);
     },
     [IPC.voiceTranscribe]: (a) => {
       const [audio, mime] = validateIpcArgs(IPC.voiceTranscribe, a);

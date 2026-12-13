@@ -1,4 +1,4 @@
-import { Cable, Camera, Car, Waves, ChevronLeft, ChevronRight, Cloud, CloudSun, Leaf, Orbit, Pause, Plane, Play, Shield, Ship, TriangleAlert, Wind, Zap } from 'lucide-react';
+import { Cable, Camera, Car, Waves, ChevronLeft, ChevronRight, Cloud, CloudSun, Leaf, Orbit, Pause, Plane, Play, RadioTower, Shield, Ship, TriangleAlert, Wind, Zap } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LAYER_GROUPS, LAYER_IDS, LAYERS, TEMPORAL_LABEL, type LayerGroup, type LayerId, type LayerSnapshot } from '../../shared/layers';
 import type { ArchiveImage } from '../../shared/satelliteYears';
@@ -156,7 +156,7 @@ function LiveTab({ settings, snaps, onPatch, alertsContent, airportsOn, onAirpor
   };
   const needle = query.trim().toLowerCase();
   const matches = (id: LayerId) => !needle || [LAYERS[id].name, LAYERS[id].source, LAYERS[id].group].join(' ').toLowerCase().includes(needle);
-  const icons: Record<LayerGroup, typeof Plane> = { 'Air traffic': Plane, 'Sea and ground traffic': Ship, Space: Orbit, Weather: Cloud, Hazards: TriangleAlert, Cameras: Camera, Infrastructure: Cable, 'Military and surveillance': Shield, Nature: Leaf };
+  const icons: Record<LayerGroup, typeof Plane> = { 'Air traffic': Plane, 'Sea and ground traffic': Ship, Space: Orbit, Weather: Cloud, Hazards: TriangleAlert, Cameras: Camera, Infrastructure: Cable, 'Military and surveillance': Shield, Nature: Leaf, 'Live radio': RadioTower };
   return (
     <>
       <input className="view-name layer-search" value={query} onChange={event => setQuery(event.target.value)}

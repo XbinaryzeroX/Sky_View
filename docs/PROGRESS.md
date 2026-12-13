@@ -1968,3 +1968,116 @@ Not verified: the behaviour once the throttle lifts. Tiles that failed during a 
 requests them again, for example after the view moves. Also not verified: whether 46 requests per view stays under Terrascope's limit,
 which is unpublished. Not shown in the UI: the pause appears only in diagnostics, not as a notice on the map.
 
+## 2026-12-08: Your own radio receiver on the Radio page
+
+What changed:
+- New "Your receiver" tab on the Radio page plays live audio from the customer's own SDR receiver, streamed by Icecast on their computer or network. It is the legal way to get airband, police and fire audio into the app: LiveATC's and Broadcastify's terms forbid another app playing their streams without consent or a licence.
+- `src/shared/receiverRadio.ts`: channel model, the address rule (literal private IPv4 only, no credentials, no playlists), parsing of stored channels on read, and matching of airband channels to published airport frequencies (5 kHz tolerance, so 8.33 kHz channel names match).
+- `src/main/receiverRadio.ts`: channels stored in the `meta` table (`config:receiver-radio`, at most 24), Test, and the relay at `app://atlas/receiver-stream/<id>`. The relay connects only to the saved literal address (no DNS), follows no redirects, passes audio types only, allows 4 open streams, ends a stream after 12 hours, and never puts the address in a message. This is the third reviewed direct network path in the main process, after the Lemmy image loader and the Radio Browser relay.
+- IPC: `receiver:list`, `receiver:save`, `receiver:remove`, `receiver:test` in all five places. The protocol route is in `security.ts`.
+- `radioPlayer.ts` plays either a directory station or a receiver channel; the now-playing bar says "Your receiver".
+- ATC panel: a play button for each saved airband channel whose frequency one of the nearest airports publishes.
+- Sources: [RTLSDR-Airband](https://github.com/charlie-foxtrot/RTLSDR-Airband), [SDRTrunk](https://github.com/DSheirer/sdrtrunk), [LiveATC terms](https://www.liveatc.net/legal/), [RadioReference: Integrating Feeds](https://wiki.radioreference.com/index.php/Integrating_Feeds).
+
+Verified:
+- Typecheck passes. Full suite: 127 files, 1,621 tests pass (`--maxWorkers=4`).
+- New `tests/receiver-radio.test.ts` (24 tests): the address rule, stored-channel parsing, frequency matching, the service through IPC, the channel limit, and the relay against an in-process server on 127.0.0.1 (audio passes; a web page, a redirect, a password prompt and a missing mount are refused without the address in the message; a closed port is reported plainly), and the ATC button. 10 rejection cases were added to `tests/ipc-security.test.ts`. The test that found it: a `null` stored row crashed parsing before the fix.
+- Build with `ATLAS_WATCH_BUILTIN_KEYS` pointing at `{}`: `Built-in credential providers: none`.
+- App check: dev smoke with a throwaway profile and `scripts/qa-receiver-radio.js`, against a 32 kb/s MP3 tone on 127.0.0.1:18765 sent at real-time pace (a stand-in for Icecast, made with ffmpeg). Log: `docs/receiver-radio-smoke-2026-12-08.log`. Screenshots: `docs/screenshots/receiver-radio-2026-12-08/` (`receiver-tab.png`, `now-playing.png`).
+  - Save, list and Test worked ("Connected. The receiver is sending audio (audio/mpeg).").
+  - A Broadcastify address was refused with the private-address explanation; a wrong mount point was reported as such.
+  - Play reached the playing state; the now-playing bar read "Test tower · Your receiver". The stream stayed connected until the app quit.
+  - `globeReady: true`, no renderer errors.
+
+Not verified:
+- A real SDR receiver, RTLSDR-Airband, SDRTrunk or Icecast server. Only a local MP3 stand-in was played.
+- An endless WAV test stream stayed at "Connecting…" in the app; MP3 (what RTLSDR-Airband and SDRTrunk send to Icecast) played. Other formats (Ogg, AAC) were not tried.
+- The ATC panel button in the running app (needs a selected aircraft near an airport). It is covered by a render test only.
+- HTTPS streams with a self-signed certificate are refused by design; the message suggests the http:// address.
+- Packaged app and installer.
+
+Remaining work:
+- Try it with real hardware: an RTL-SDR dongle, RTLSDR-Airband with an Icecast output, and one airport frequency.
+- Optional: auto-reconnect when a long stream drops.
+
+## 2026-12-08: Radio stations map layer
+
+Why: the user compared Sky_View with God's Eye View (github.com/bilawalsidhu/gods-eye-view). Its code shows it uses no LiveATC audio: its radio comes from the Radio Browser directory (`server/providers/radio/`), queried by tags including `aviation` and `scanner`, with the stations drawn on the globe. This adds the same kind of layer. LiveATC itself was checked on the same day: its pages, playlists and stream host all answer automated requests with Cloudflare's bot check (HTTP 403), so it cannot be played without consent.
+
+What changed:
+- New layer `radio` ("Radio stations (Radio Browser)") in a new layer group, Radio. Keyless, view-based, refreshed every 30 minutes.
+- `src/shared/radio.ts`: `radioLayerUrls` (fixed search URLs: located stations near the view or worldwide, plus four relay tags) and `stationRecords` (located stations only).
+- `src/main/layers/fetchers.ts`: `fetchRadioStations`. Requests are sequential; a failed main list fails the refresh, and a failed tag list only adds a note.
+- `src/main/radio.ts`: the relay looks up a station id that no search returned with `/json/stations/byuuid/<id>`.
+- Rendering: batched points (`updateStaticPoints`) with a style per kind (shape and colour); depth-tested so stations behind the globe stay hidden.
+- Record details: `StationPlay` (Play/Stop, status, legal note for relays); field labels for format, bit rate and tags.
+- `radio-browser.info` added to the external link hosts (the layer's source link).
+
+Verified:
+- Typecheck passes. Full suite: 128 files, 1,631 tests pass (`--maxWorkers=4`). New `tests/radio-layer.test.ts` (10 tests): request URLs near the view, worldwide fallback, date line and radius cap, located-only records, fetcher merge, main-list failure and partial failure, layer metadata, the relay's lookup by id (refused before connecting, no network), and the play control.
+- Build with an empty keys file: `Built-in credential providers: none`.
+- App check: dev smoke with a throwaway profile and `scripts/qa-radio-layer.js`, against the live Radio Browser directory. Log: `docs/radio-layer-smoke-2026-12-08.log`. Screenshots: `docs/screenshots/radio-layer-2026-12-08/` (updated by the split below).
+  - Over London: state `ok`, 373 located stations within 288 km, 0 relays (the note says so).
+  - Clicking an isolated dot selected exactly that station (`rec|radio|<id>`).
+  - Polish Radio London played: "Playing live", with the now-playing bar.
+  - An earlier run: Luton Urban Radio was offline, and the panel said "The station stopped or sent no audio. Try another station."
+  - An earlier run before the camera moved: 371 stations worldwide, 2 scanner relays and 1 air-traffic relay.
+  - `globeReady: true`, no renderer errors.
+
+Not verified:
+- How the layer looks zoomed out over the whole globe with 400 dots, and its frame-time cost. Not measured.
+- A scanner or air-traffic relay played from the map. None was near London.
+- Packaged app and installer.
+
+Remaining work:
+- None required. Coverage of relays depends on volunteers listing them in Radio Browser.
+
+### Split into a Live radio category, 2026-12-08
+
+At the user's request the layer became two layers in a category named **Live radio**:
+- `radioLive`, "Scanner and air-traffic radio": six tag searches worldwide, relays only.
+- `radio`, "Radio stations (broadcast)": the near-view list with relays removed.
+
+`radioLayerUrls` now builds one URL; `liveRadioUrls` builds the tag searches. The live layer fails only when every search fails.
+
+Verified:
+- Typecheck passes. Full suite: 128 files, 1,633 tests pass. `tests/radio-layer.test.ts` now has 12 tests: tag URLs, the relay filter (a news station tagged "police" is dropped), partial and total failure, and the category.
+- Build with an empty keys file: `Built-in credential providers: none`.
+- App check with `scripts/qa-radio-layer.js` (log `docs/radio-layer-smoke-2026-12-08.log`):
+  - Broadcast: 373 stations within 288 km of London. Clicking an isolated dot picked that station. Capital played: "Playing live".
+  - Live: 3 relays worldwide (SomaFM SF Police Scanner, SomaFM SF 10-33, Matthew Seibel Skylord). SomaFM SF Police Scanner played: "Playing live".
+  - Screenshots: `london-playing.png` (scanner relay playing over the London broadcast dots) and `live-radio-category.png` (the Live radio category with both layers on).
+
+Not verified: frame-time cost of the zoomed-out globe; the air-traffic relay was not played; packaged app.
+
+## 2026-12-13: Traffic watches, incident replay, and tuning your own dongle
+
+Why: three things a view-only globe cannot do, since it shows only what is on screen while it is open: notices when aircraft, ships or fires enter an area; replay of an area and time as one timeline with a briefing; and "select a plane, hear its tower" through the customer's own RTL-SDR dongle.
+
+What changed:
+- Traffic watches (`src/shared/trafficWatch.ts`, `src/main/layers/trafficWatcher.ts`, `src/renderer/components/TrafficWatchControl.tsx`): per drawn area, kinds emergency code, military aircraft, any aircraft, tanker (AIS 80–89), any ship and new fire detection. The first check is a baseline; an arrival is seen inside and not seen there in the last 20 minutes; positions older than 10 minutes and aircraft reported on the ground are ignored; fires count once, if acquired after the watch started. Runs inside the layer manager, reuses live layers, shares rate-limit pauses, and subscribes AISStream to watched sea areas (`aisstream.ts` now takes several extra boxes). Notices in the bell with Replay; optional Windows notification (`Notification` in `main.ts`, at most one a minute per area; `setAppUserModelId` set to the installer's app id). Fixes and names seen inside are recorded.
+- Storage (additive): `traffic_watch_rules`, `traffic_watch_events`, `traffic_watch_seen` (cascade with the area), `track_labels` (last reported name per tracked object) and `fire_detections` (each once, up to 300,000, pruned with movement retention). The layer manager also records labels for aircraft and ship layers and every fire detection it loads.
+- Incident replay (`src/shared/incident.ts`, `src/main/incident.ts`, `src/renderer/components/IncidentPanel.tsx`): area outline or view box, window up to 7 days; vehicles' first and last fix inside, fires, history alerts and quakes with a point inside, watch notices, and the recorded stretches. Play on map uses the existing playback with the window as its bounds (`PlaybackBar` `window` prop), opens at the first recorded stretch, limits points to the area with their names, and draws fires from their overpass time (`Globe` `incidentFires`). Standalone HTML/PDF briefing (`BRIEFING_STYLE` exported from `briefing.ts`). Entry points: Playback menu, Replay this area, Replay on a notice.
+- Dongle (`src/shared/dongle.ts`, `src/shared/demod.ts`, `src/main/dongle.ts`, `src/renderer/components/DongleSetup.tsx`): rtl_tcp protocol (greeting, 5-byte commands), literal private or loopback IPv4 only, tuned 200 kHz above the channel; 1.024 MS/s → 128 kS/s → 16 kS/s with windowed-sinc FIRs; AM envelope with carrier AGC, or FM discriminator; squelch 8 dB above a noise floor measured beside the channel (64-point FFT, median of the bins 12–28 kHz either side), so a transmission already on the air at tune time is not taken for noise. Audio relay `app://atlas/dongle-stream/<token>` (new token per tune, one listener), played through Web Audio in `radioPlayer.ts`. ATC panel: Tune your dongle to <airport> <service> <MHz>, and Tune on each published frequency.
+- IPC (all five places, strict schemas, rejection cases in `tests/ipc-security.test.ts`): `trafficWatch:state|put|remove|read`, `incident:report|export`, `dongle:get|save|test|tune|stop`; pushes `trafficWatch:changed`, `trafficWatch:open`, `dongle:status`.
+- `scripts/fake-rtl-tcp.mjs`: development stand-in for rtl_tcp (synthetic AM test tone, 3 s on and 2 s off, loopback only).
+
+Verified:
+- Typecheck passes. Full suite: 124 files, 1,649 tests pass. New: `tests/traffic-watch.test.ts`, `tests/incident.test.ts`, `tests/demod.test.ts`, `tests/dongle.test.ts` (with an in-process loopback rtl_tcp stand-in) and `tests/traffic-incident-ui.test.ts`, plus IPC rejection cases. The squelch tests failed before the noise-floor change. (`tests/dwd-cap.test.ts` compares fixture hashes and fails in a checkout that converts its XML fixtures to CRLF; it passes with the committed LF files.)
+- Demodulator cost: 20–23 ms per second of 1.024 MS/s samples in the test run, about 2% of one core.
+- Build with an empty keys file: `Built-in credential providers: none`.
+- App checks on the built app, throwaway profiles. Logs: `docs/traffic-watch-smoke-2026-12-13.log`, `docs/dongle-smoke-2026-12-13.log`. Screenshots: `docs/screenshots/traffic-watch-2026-12-13/`, `docs/screenshots/dongle-2026-12-13/`.
+  - Traffic watch over a London box (live adsb.lol, no layer on): first check 28 aircraft inside, recorded as a baseline with no notices; second check 101 s later, 5 arrivals saved and shown in the bell with Replay. Map tools showed "Traffic watch · On · 3 kinds", 8 saved notices and the source status. An earlier run had also reported aircraft taxiing at Heathrow (0 ft); on-ground aircraft are now ignored, with a test.
+  - Incident replay of that area: 36 named vehicles, 94 fixes in 1 recorded stretch, 8 notices; Play on map opened at the first recorded fix, limited to the area with callsigns; a timeline click moved the cursor (32 fixes in view).
+  - Dongle against the stand-in: Test read "Tuner: R820T"; Tune and play streamed audio; the meter showed signal and squelch state; the squelch was open while the carrier was on (including at tune time), closed in the gap (−56 dBFS) and reopened. From a selected aircraft near Heathrow the ATC panel offered "Tune your dongle to EGLF Tower 122.500"; pressing it tuned and played, and the now-playing bar read "Your dongle, live".
+  - `globeReady: true` and no renderer errors in every run.
+
+Not verified:
+- A real RTL-SDR dongle and real rtl_tcp: only synthetic test signals. Real airband audio quality, gain settings and frequency correction are untested.
+- Whether a Windows notification appeared on screen, and its click-to-open (the code path ran; the toast was not captured).
+- Ship and fire watches against live feeds (tests with fixtures only); no military or emergency arrival occurred during the London runs.
+- Briefing export through the save dialog in the app (the HTML is unit-tested).
+- Packaged app and installer.
+
+Remaining work:
+- Try the dongle path with real hardware and one airport frequency.

@@ -24,6 +24,7 @@ import { AQHI_URL, bikeSystemsForView, CONFLICT_WINDOW_MS, conflictRecords, gdel
 import { kartaviewUrl, normalizeDigitrafficTrains, normalizeKartaview, normalizePanoramax, normalizeRailGtfs, panoramaxUrl, railFeedsForView, STREET_PHOTO_MAX_HEIGHT_M } from '../../shared/streetRail';
 import { decodeGtfsVehicles } from '../../shared/gtfsRealtime';
 import { registerFeedLinks } from '../../shared/sanitize';
+import { liveRadioUrls, mergeStations, normalizeStations, radioLayerUrls, stationRecords, type RadioStation } from '../../shared/radio';
 import { unzipSingleCsv } from './zipSingle';
 import { mbtaInView, normalizeTransitGtfs, TRANSIT_MAX_HEIGHT_M, TRANSIT_MAX_SHOWN, transitFeedsForView } from '../../shared/transitFeeds';
 import { FINLAND_DATA_URL, FINLAND_STATIONS_URL, flowSourcesForView, HK_INFO_URL, HK_RAW_URL, MADRID_URL, normalizeFinlandTms, normalizeHkDetectors, normalizeMadrid, normalizeNycSpeeds, normalizeParis, NYC_URL, PARIS_LATEST_URL, parisHourUrl, parseHkDetectorInfo, type FlowSource } from '../../shared/trafficFlow';
@@ -868,6 +869,39 @@ async function fetchWildlife(ctx: FetchContext): Promise<FetchResult> {
   return { ...r, note: `${r.records.length} openly licensed sighting${r.records.length === 1 ? '' : 's'} from the last 7 days in view${r.total && r.total > r.records.length ? ` (the ${r.records.length} most recent of ${r.total.toLocaleString()})` : ''}.` };
 }
 
+async function fetchRadioStations(ctx: FetchContext): Promise<FetchResult> {
+  const { urls: [url], radiusKm } = radioLayerUrls(ctx.view);
+  const res = await ctx.fetchJson(url, { headers: { 'User-Agent': ctx.userAgent }, timeoutMs: 20000, maxBytes: 4 * 1024 * 1024 });
+  const n = normalizeStations(res.body);
+  // Scanner and air-traffic relays belong to the live radio layer; the two layers never show the same station.
+  const records = stationRecords(n.stations.filter((st) => st.kind === 'broadcast'));
+  const where = radiusKm === null ? 'worldwide (zoom in for stations near the view)' : `within ${radiusKm.toLocaleString()} km of the view centre`;
+  return { records, skipped: n.skipped, sourceUpdatedAt: null, note: `${records.length} located broadcast stations ${where}. Dots are where stations listed themselves.` };
+}
+
+async function fetchLiveRadio(ctx: FetchContext): Promise<FetchResult> {
+  const lists: RadioStation[][] = [];
+  let skipped = 0;
+  let failed = 0;
+  // Sequential and small (six tag lists of up to 200): Radio Browser is a volunteer-run service.
+  for (const url of liveRadioUrls()) {
+    try {
+      const res = await ctx.fetchJson(url, { headers: { 'User-Agent': ctx.userAgent }, timeoutMs: 20000, maxBytes: 4 * 1024 * 1024 });
+      const n = normalizeStations(res.body);
+      skipped += n.skipped;
+      lists.push(n.stations);
+    } catch {
+      failed++;
+    }
+  }
+  if (!lists.length) throw new Error('The Radio Browser directory could not be reached.');
+  // Tag searches also return ordinary stations tagged "police" or "aviation" (news, music); only relays are kept.
+  const records = stationRecords(mergeStations(lists, 'all', 600).filter((st) => st.kind !== 'broadcast'));
+  const atc = records.filter((r) => r.category === 'atc').length;
+  const note = `${records.length} scanner and air-traffic relays worldwide list a location (${atc} air traffic, ${records.length - atc} scanner). The directory lists very few; most live radio is not here.${failed ? ' Some searches failed; relays may be missing.' : ''}`;
+  return { records, skipped, sourceUpdatedAt: null, note };
+}
+
 async function fetchAirQuality(ctx: FetchContext): Promise<FetchResult> {
   const res = await ctx.fetchJson(AQHI_URL, { headers: { 'User-Agent': ctx.userAgent }, timeoutMs: 30000, maxBytes: 10 * 1024 * 1024 });
   return { ...normalizeAqhi(res.body), note: null };
@@ -1112,6 +1146,8 @@ export const FETCHERS: Record<LayerId, (ctx: FetchContext) => Promise<FetchResul
   rail: fetchRail,
   bikeshare: fetchBikeshare,
   wildlife: fetchWildlife,
+  radio: fetchRadioStations,
+  radioLive: fetchLiveRadio,
   airQuality: fetchAirQuality,
   conflicts: fetchConflicts,
   streetPhotos: fetchStreetPhotos,

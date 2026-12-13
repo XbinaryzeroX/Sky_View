@@ -305,3 +305,59 @@ Not verified yet: no real keys were available. The response parsing is tested ag
 - Terms: NASA GIBS data is "full and open" with an acknowledgement requested; the credits name NOAA GOES, JMA Himawari and NASA GIBS (ESDIS).
 
 Verified in the app (2026-11-11, isolated profile): all three satellites loaded the 13:30 UTC infrared frame and the 12:50–13:20 UTC true-colour frames, switching products replaced all three layers, turning the layer off removed them, and no tile errors were logged.
+
+### Your own radio receiver (2026-12-08)
+
+The Radio page has two tabs: **Internet radio** (the Radio Browser directory, unchanged) and **Your receiver**.
+
+- Your receiver plays streams from the customer's own SDR software: RTLSDR-Airband for air-traffic radio and plain FM channels, SDRTrunk for trunked police and fire systems, each streaming to Icecast on the same computer or network.
+- Each channel has a name, a stream address, a kind (airband, police, fire, ambulance, marine, other) and an optional frequency in MHz. Up to 24 channels; Test connects, checks for audio and disconnects.
+- Addresses must be literal private IPv4 addresses (10.x, 172.16–31.x, 192.168.x, 127.x), the same rule as the local ADS-B receiver. Host names, internet addresses, user names and passwords, and playlist files are refused with a plain explanation.
+- The relay (`app://atlas/receiver-stream/<id>`) plays only saved channel ids, follows no redirects, passes audio types only, allows at most 4 open streams and ends a stream after 12 hours.
+- The ATC panel for a selected aircraft shows a play button for each airband channel whose frequency (within 5 kHz) one of the three nearest airports publishes. Without an airband channel it links to the Radio page to add one.
+- The page states the legal position: listening to air-traffic, police or emergency radio without authorisation is an offence in some countries (for example the UK and Germany), some US states restrict scanners in vehicles, and encrypted channels cannot be heard.
+- Use MP3 streams. In the app check an MP3 stream played; an endless WAV test stream stayed at "Connecting…".
+
+### Live radio map layers (2026-12-08)
+
+A new **Live radio** category in Layers holds two keyless layers from the Radio Browser directory. Select a dot to play it in the app.
+
+- **Scanner and air-traffic radio** (`radioLive`): police, fire, dispatch and air-traffic relays that list a location, worldwide. Six tag searches (`scanner`, `police`, `dispatch`, `atc`, `aviation`, `air traffic control`, up to 200 each) every 30 minutes; ordinary stations that merely carry such a tag are dropped. On 2026-12-08 that was 3 relays worldwide (two scanner, one air traffic), so most places and aircraft have none. Which stations count as relays depends on volunteers' tags; one of the three was a music channel tagged as a scanner.
+- **Radio stations (broadcast)** (`radio`): news, talk and music. Zoomed in (camera below about 4,000 km), the 400 most-played located stations within the view's half-diagonal of the centre (25–2,000 km); zoomed out, the 400 most-played worldwide. Relays are left out so the two layers never show the same station.
+- Drawing: broadcast stations as small blue dots, scanner relays as hollow vermilion rings, air-traffic relays as larger yellow dots with a dark rim. Each dot is where the station listed itself (usually its city), not its transmitter; stations without a position, or at 0°, 0°, are left out.
+- The selected station's details have Play and Stop, the playing state, and a legal note for relays.
+- The audio relay also accepts a station id that no search returned: it asks Radio Browser for that station by id (a fixed URL), so the stream address never comes from the renderer.
+
+### Traffic watches on a drawn area (2026-12-13)
+
+In Map tools, every drawn or imported area now has **Watch for aircraft, ships and fires…** next to the earthquake watch.
+
+- Kinds to watch: aircraft reporting an emergency code (7500, 7600, 7700 or an ADS-B emergency status), military aircraft (database flag, fighter type code, or the military aircraft list), any aircraft, tankers (AIS types 80–89), any ship, and new fire detections (NASA FIRMS).
+- An arrival is an object of a chosen kind seen inside the outline that was not seen inside in the previous 20 minutes. The first check after a watch starts records what is already there without notices ("already there when the watch started"). Positions older than 10 minutes are not used. Fire detections count once each, when acquired after the watch started.
+- Checks run in the main process while Sky_View is open, wherever the map is: aircraft every 90 s (one adsb.lol query of up to 250 nm around the area's centre, plus your own ADS-B receiver if set), the military aircraft list and ships every 2 minutes, fires every 30 minutes. A layer that is already on is reused instead of a second request, and the shared rate-limit pauses apply. With an AISStream key the socket also listens to watched sea areas.
+- Each arrival is saved as a notice in the bell (kind, name, reported details, source time, detection time), with **Replay** next to it. Optionally a Windows notification, at most one a minute per area ("and N more"); clicking it brings Sky_View forward and opens the notice.
+- The fixes and names the checks see inside the area are recorded, so the area can be replayed later even if no layer was on.
+- The control shows each source's last check: when, how many of the chosen kinds are inside, or why the check failed ("this is not nothing seen"). Coverage notes say what the feeds cannot see: aircraft without ADS-B, ships with AIS off, keyless AIS only in Finnish and Baltic waters, fire files limited to the U.S. unless the Global region is chosen.
+- Limits: 20 watched areas, 25 notices per area per check (the rest are counted), 1,000 saved notices. Deleting the area or the watch deletes its notices; recorded movement stays in history.
+- Never an official warning; no risk scores; it reports what open feeds said.
+
+### Incident replay (2026-12-13)
+
+**Playback / History → Replay an incident**, **Replay this area…** on a watched area, or **Replay** on a notice opens the incident panel.
+
+- Choose a drawn area (tested against its outline) or the current map view, and a window of up to 7 days.
+- The panel lists everything recorded there on one timeline: each vehicle's first and last recorded fix inside, fire detections (at their overpass time), alerts and earthquakes from history that have a point inside, and watch notices. Counts and the recorded stretches (fixes more than 10 minutes apart start a new stretch) are stated; outside those stretches nothing was recorded, which is not the same as nothing happening.
+- **Play on map** runs the existing recorded playback inside the window only, shows only the vehicles inside the area with their last reported names, and draws the area's fire detections from their overpass time. Clicking a timeline entry moves the replay to that time.
+- **Briefing (HTML)** and **PDF** save a standalone document: summary, coverage, timeline, vehicles, fire detections, alerts and earthquakes, notices and sources. No scripts or remote resources; every value is escaped.
+- What it can show depends on what was recorded: layers that were on, watches, and watch-area recordings. Names come from a new table of each object's last reported label; fire detections are now kept (once each, up to 300,000, within the movement retention period).
+
+### Tune your own USB dongle (2026-12-13)
+
+The **Your receiver** tab has a new section, **Your USB dongle (RTL-SDR)**, and the ATC panel can tune it.
+
+- Run `rtl_tcp` (part of the RTL-SDR drivers) on this computer or another one on your network. Enter its literal private or loopback IPv4 address and port, gain (empty for automatic), frequency correction in ppm, and squelch on or off. **Test** connects, reads rtl_tcp's greeting (tuner type) and disconnects.
+- Sky_View connects to that address only (no DNS), tunes the dongle 200 kHz above the channel (keeping its centre spike out of the audio), and demodulates in the main process: AM for 108–137 and 225–400 MHz, narrow FM otherwise (or chosen by hand). 1.024 MS/s I/Q are filtered and decimated to 16 kHz audio. The squelch learns the noise floor while closed and opens 8 dB above it.
+- Audio plays at `app://atlas/dongle-stream/<token>` through Web Audio (a new token per tune; one listener). Stopping disconnects from rtl_tcp so other programs can use the dongle.
+- With a dongle saved, a selected aircraft's ATC panel shows **Tune your dongle to <airport> <service> <MHz>** for the likeliest service at the nearest airport, and a **Tune** button on every published frequency a dongle can reach. The Radio tab shows the tuner, frequency, signal level and squelch state.
+- AM and narrow FM only: digital, trunked and encrypted channels cannot be heard. The same legal note applies as for receiver streams.
+- `scripts/fake-rtl-tcp.mjs` is a stand-in rtl_tcp that sends a synthetic AM test tone, for development without hardware.

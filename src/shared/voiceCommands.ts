@@ -33,6 +33,8 @@ const LAYER_WORDS: Partial<Record<LayerId, string[]>> = {
   airspace: ['airspace', 'restricted airspace'],
   bikeshare: ['bike share', 'bikes'],
   wildlife: ['wildlife', 'animals'],
+  radio: ['radio stations'],
+  radioLive: ['live radio', 'scanners', 'police radio'],
   milSites: ['military sites', 'military bases', 'bases'],
 };
 

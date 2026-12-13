@@ -17,6 +17,7 @@ import { aircraftCoverage, aircraftCoveredBy, aircraftProviderHost, FETCHERS, ty
 import { REPLAY_LAYERS, TRACK_MAX_RETENTION_HOURS, TRACK_THIN_AFTER_HOURS, trackPointBudget } from '../../shared/timeline';
 import { dwdFreshness, type DwdSource } from './dwdSource';
 import { AreaRecorder, type AreaRecordingStatus } from './areaRecorder';
+import { TrafficWatcher, type Notice } from './trafficWatcher';
 
 const TRACKED_LAYERS: LayerId[] = [...REPLAY_LAYERS];
 const VIEW_REFETCH_MIN_MS: Partial<Record<LayerId, number>> = { aircraft: 8000, metar: 15_000 };
@@ -40,6 +41,10 @@ export interface LayerManagerDeps {
   emit: (id: LayerId) => void;
   /** The watch-area recording started, stopped or finished a poll. */
   onRecordingChange?: () => void;
+  /** Traffic-watch rules, notices or check status changed. */
+  onTrafficWatchChange?: () => void;
+  /** Shows a desktop notification for a traffic-watch notice. */
+  notify?: (n: Notice) => void;
   now?: () => Date;
   log?: (m: string) => void;
 }
@@ -90,6 +95,7 @@ export class LayerManager {
   private running = false;
   private lastAircraftHost: string | null = null;
   private readonly recorder: AreaRecorder;
+  readonly trafficWatch: TrafficWatcher;
 
   constructor(private readonly d: LayerManagerDeps) {
     this.now = d.now ?? (() => new Date());
@@ -103,6 +109,17 @@ export class LayerManager {
       onChange: () => d.onRecordingChange?.(),
       now: this.now, log: this.log,
     });
+    this.trafficWatch = new TrafficWatcher({
+      store: d.store, fetchJson: d.fetchJson, fetchText: d.fetchText, getSettings: d.getSettings, userAgent: d.userAgent,
+      sources: (id) => this.sourceState(id),
+      isLayerOn: (id) => this.isEnabled(id) && this.snaps.get(id)?.status.state === 'ok',
+      liveRecords: (id) => this.snaps.get(id)?.records ?? [],
+      aisRecords: () => (this.d.ais && this.d.aisConfigured() ? this.d.ais.records(this.now().getTime()) : null),
+      localReceiverUrl: d.localReceiverUrl,
+      notify: (n) => d.notify?.(n),
+      onChange: () => { d.onTrafficWatchChange?.(); this.syncAis(); },
+      now: this.now, log: this.log,
+    });
     for (const id of LAYER_IDS) this.snaps.set(id, { status: emptyStatus(id, this.isEnabled(id)), records: [] });
   }
 
@@ -114,6 +131,7 @@ export class LayerManager {
     this.running = true;
     for (const id of LAYER_IDS) if (this.isEnabled(id)) this.schedule(id, 0);
     this.recorder.start();
+    this.trafficWatch.start();
     this.syncAis();
   }
 
@@ -127,6 +145,7 @@ export class LayerManager {
     for (const t of this.timers.values()) clearTimeout(t);
     this.timers.clear();
     this.recorder.stop();
+    this.trafficWatch.stop();
     if (this.viewTimer) clearTimeout(this.viewTimer);
     if (this.aisTimer) clearInterval(this.aisTimer);
     this.aisTimer = null;
@@ -348,6 +367,8 @@ export class LayerManager {
       this.lastFetchAt.set(id, this.now().getTime());
       this.rateLimitedUntil.delete(id);
       if (TRACKED_LAYERS.includes(id)) this.recordTracks(id, records);
+      if (id === 'fires') this.recordFires(records);
+      this.trafficWatch.liveRecordsChanged(id, records);
       // Part of the result may fall due sooner (a source's rate limit ends): refresh then; due sources only are fetched.
       const soon = res.refreshAt != null ? Math.max(5_000, res.refreshAt - this.now().getTime()) : Infinity;
       this.schedule(id, Math.min(LAYERS[id].pollSeconds * 1000, soon));
@@ -467,10 +488,19 @@ export class LayerManager {
         .filter((r) => r.observedAt)
         .map((r) => ({ rid: r.id, t: r.observedAt!, lat: r.lat, lon: r.lon, alt: r.altM, heading: r.heading, ground: typeof r.props.onGround === 'boolean' ? r.props.onGround : null }));
       this.d.store.addTrackPoints(id, pts);
+      // The label (callsign, ship name) as last reported, so a replayed track can be named.
+      if (id === 'aircraft' || id === 'aircraftMil' || id === 'vessels')
+        this.d.store.putTrackLabels(id, records.filter((r) => r.label && r.label !== r.id).map((r) => ({ rid: r.id, label: r.label, detail: typeof r.props.type === 'string' ? r.props.type : r.category })), this.now().toISOString());
       this.maintainTracks();
     } catch (e) {
       this.log(`[tracks] ${id}: ${describe(e)}`);
     }
+  }
+
+  /** Fire detections are kept (once each) so an area and time can be replayed later. */
+  private recordFires(records: GeoRecord[]): void {
+    try { this.d.store.addFireDetections(records, this.now().toISOString()); }
+    catch (e) { this.log(`[fires] record: ${describe(e)}`); }
   }
 
   private mergeAis(base: GeoRecord[]): GeoRecord[] {
@@ -486,13 +516,16 @@ export class LayerManager {
   private syncAis(): void {
     const ais = this.d.ais;
     if (!ais) return;
-    const area = this.recorder.box();
+    const recorded = this.recorder.box();
+    const watched = this.trafficWatch?.seaBoxes() ?? [];
+    const extras = [...(recorded ? [recorded] : []), ...watched];
+    const area = extras.length ? extras : null;
     const live = this.isEnabled('vessels') && this.view !== null;
     const want = this.running && this.d.aisConfigured() && (live || area !== null);
     if (want) {
-      // A recorded watch area is subscribed alongside the view; with the vessel layer off it is the only box.
+      // Recorded and watched areas are subscribed alongside the view; with the vessel layer off they are the only boxes.
       if (live) ais.start(this.view!.bbox, area);
-      else ais.start(area!);
+      else ais.start(area![0], area!.length > 1 ? area!.slice(1) : null);
       if (!this.aisTimer) {
         // Publish streamed positions every 10 s between Digitraffic polls.
         this.aisTimer = setInterval(() => {

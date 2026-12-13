@@ -1,0 +1,17 @@
+# Dongle (rtl_tcp) app checks, 2026-12-13 (built app, throwaway profile, scripts/fake-rtl-tcp.mjs stand-in on 127.0.0.1:12345 sending a synthetic AM tone; ATC step uses live adsb.lol; scripts/qa-dongle.js)
+## run-radio
+SMOKE_SCRIPT {"step":"radio","test0":{"ok":false,"message":"Save the dongle settings first."},"saved":{"configured":true,"connected":false,"tuner":null,"mhz":null,"mode":null,"label":null,"levelDb":null,"squelchOpen":false,"error":null},"test":{"ok":true,"message":"rtl_tcp answered. Tuner: R820T."},"section":true,"meter":"R820T · 118.700 MHz AM · signal -17 dBFS · receiving","button":"Stop","levels":["-10o","-10o","-10o","-10o","-10o","-10o","-10o","-10o","-10o","-10o","-22o","-44o","-55o","-56c","-56c","-55c","-56c","-56c","-10o","-10o","-10o","-10o","-10o","-10o","-10o","-10o","-10o","-10o","-10o","-17o"],"openSeen":true,"closedSeen":true}
+SMOKE_RESULT {"globeReady":true,"errors":[],"locations":0,"alerts":609,"quakes":410,"nws":"ok","usgs":"ok"}
+exit=0 screenshot=C:\Users\infob\Documents\Claude\Sky_View\docs\screenshots\dongle-2026-12-13\radio.png
+## run-atc
+SMOKE_SCRIPT {"step":"atc","nearby":8,"aircraft":"AVA121","tuneButton":"Tune your dongle to EGLL Tower 118.500","rowButtons":19,"after":"Stop","last":{"configured":true,"connected":true,"tuner":"R820T","mhz":118.5,"mode":"am","label":"EGLL Tower","levelDb":-55.550476895443346,"squelchOpen":false,"error":null}}
+SMOKE_RESULT {"globeReady":true,"errors":[],"locations":0,"alerts":611,"quakes":410,"nws":"ok","usgs":"ok"}
+exit=0 screenshot=C:\Users\infob\Documents\Claude\Sky_View\docs\screenshots\dongle-2026-12-13\atc.png
+## run2-radio
+SMOKE_SCRIPT {"step":"radio","test0":{"ok":true,"message":"rtl_tcp answered. Tuner: R820T."},"saved":{"configured":true,"connected":false,"tuner":null,"mhz":null,"mode":null,"label":null,"levelDb":null,"squelchOpen":false,"error":null},"test":{"ok":true,"message":"rtl_tcp answered. Tuner: R820T."},"section":true,"meter":"R820T · 118.700 MHz AM · signal -10 dBFS · receiving","button":"Stop","levels":["-10o","-10o","-10o","-10o","-10o","-10o","-10o","-10o","-10o","-10o","-18o","-40o","-55o","-56c","-56c","-56c","-56c","-56c","-10o","-10o","-10o","-10o","-10o","-10o","-10o","-10o","-10o","-10o","-10o","-10o"],"openSeen":true,"closedSeen":true}
+SMOKE_RESULT {"globeReady":true,"errors":[],"locations":0,"alerts":611,"quakes":410,"nws":"ok","usgs":"ok"}
+exit=0 screenshot=C:\Users\infob\Documents\Claude\Sky_View\docs\screenshots\dongle-2026-12-13\radio.png
+## run2-atc
+SMOKE_SCRIPT {"step":"atc","nearby":8,"aircraft":"EZY21GY","tuneButton":"Tune your dongle to EGLF Tower 122.500","rowButtons":16,"after":"Stop EGLF Tower 122.500","nowPlaying":"EGLF Tower · 122.500 MHzYour dongle, live","last":{"configured":true,"connected":true,"tuner":"R820T","mhz":122.5,"mode":"am","label":"EGLF Tower","levelDb":-55.5237748284621,"squelchOpen":false,"error":null}}
+SMOKE_RESULT {"globeReady":true,"errors":[],"locations":0,"alerts":608,"quakes":410,"nws":"ok","usgs":"ok"}
+exit=0 screenshot=C:\Users\infob\Documents\Claude\Sky_View\docs\screenshots\dongle-2026-12-13\atc.png

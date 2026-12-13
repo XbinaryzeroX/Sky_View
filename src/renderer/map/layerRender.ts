@@ -787,26 +787,36 @@ export class LayerRenderer {
     // Shape as well as colour: data centres are filled dots, dams hollow rings.
     // Military sites are larger amber dots with a dark rim; plate-reader locations are small hollow magenta rings.
     const ring = id === 'dams';
-    const base = ring ? { size: 8, color: C('#5ad1a0').withAlpha(0.15), outline: C('#5ad1a0'), width: 2 }
+    // Radio stations differ by shape as well as colour: broadcast small filled dots, scanner relays hollow
+    // vermilion rings, air-traffic relays larger yellow dots with a dark rim (Okabe–Ito colours).
+    const styleFor = (r: GeoRecord) => ring ? { size: 8, color: C('#5ad1a0').withAlpha(0.15), outline: C('#5ad1a0'), width: 2 }
       : id === 'milSites' ? { size: 10, color: C('#E69F00'), outline: Color.BLACK, width: 2 }
       : id === 'alpr' ? { size: 7, color: C('#CC79A7').withAlpha(0.2), outline: C('#CC79A7'), width: 2 }
+      : id === 'radio' || id === 'radioLive' ? (r.category === 'atc' ? { size: 11, color: C('#F0E442'), outline: Color.BLACK, width: 2 }
+        : r.category === 'scanner' ? { size: 10, color: C('#D55E00').withAlpha(0.15), outline: C('#D55E00'), width: 3 }
+        : { size: 6, color: C('#56B4E9'), outline: Color.BLACK, width: 1 })
       : { size: 6, color: C('#7fd1ff'), outline: Color.BLACK, width: 1 };
     // City-scale layers stay readable when zoomed right in; the worldwide ones shrink with distance.
     const scale = id === 'milSites' || id === 'alpr' ? new NearFarScalar(2e3, 1.5, 6e5, 0.7) : new NearFarScalar(5e4, 1.4, 8e6, 0.6);
+    const onTop = id === 'milSites' || id === 'alpr';
     const keep = new Set<string>();
+    const byRecord = new Map(records.map((r) => [r.id, r]));
     for (const r of records) {
       keep.add(r.id);
       if (!s.byId.has(r.id)) {
-        s.byId.set(r.id, s.coll.add({ id: `rec|${id}|${r.id}`, position: Cartesian3.fromDegrees(r.lon, r.lat, 0), pixelSize: base.size, color: base.color, outlineColor: base.outline, outlineWidth: base.width, scaleByDistance: scale, disableDepthTestDistance: id === 'milSites' || id === 'alpr' ? Number.POSITIVE_INFINITY : 0 }));
+        const base = styleFor(r);
+        s.byId.set(r.id, s.coll.add({ id: `rec|${id}|${r.id}`, position: Cartesian3.fromDegrees(r.lon, r.lat, 0), pixelSize: base.size, color: base.color, outlineColor: base.outline, outlineWidth: base.width, scaleByDistance: scale, disableDepthTestDistance: onTop ? Number.POSITIVE_INFINITY : 0 }));
       }
     }
     for (const [rid, p] of s.byId) if (!keep.has(rid)) { s.coll.remove(p); s.byId.delete(rid); }
     const sel = opts.selectedLayer === id ? opts.selectedId : null;
     if (sel !== s.selected) {
+      const prevRecord = s.selected ? byRecord.get(s.selected) : undefined;
       const prev = s.selected ? s.byId.get(s.selected) : undefined;
-      if (prev) { prev.pixelSize = base.size; prev.outlineColor = base.outline; }
+      if (prev && prevRecord) { const b = styleFor(prevRecord); prev.pixelSize = b.size; prev.outlineColor = b.outline; }
+      const nextRecord = sel ? byRecord.get(sel) : undefined;
       const next = sel ? s.byId.get(sel) : undefined;
-      if (next) { next.pixelSize = base.size * 2; next.outlineColor = Color.WHITE; }
+      if (next && nextRecord) { next.pixelSize = styleFor(nextRecord).size * 2; next.outlineColor = Color.WHITE; }
       s.selected = sel;
     }
     this.widget.scene.requestRender();
@@ -929,7 +939,7 @@ export class LayerRenderer {
       this.updateCameraBatch(all, opts);
       return;
     }
-    if (id === 'datacenters' || id === 'dams' || id === 'milSites' || id === 'alpr') {
+    if (id === 'datacenters' || id === 'dams' || id === 'milSites' || id === 'alpr' || id === 'radio' || id === 'radioLive') {
       this.records.set(id, new Map(all.map((r) => [r.id, r])));
       this.updateStaticPoints(id, all, opts);
       return;
@@ -1548,6 +1558,8 @@ export class LayerRenderer {
       case 'datacenters':
       case 'dams':
       case 'milSites':
+      case 'radio':
+      case 'radioLive':
       case 'alpr':
         return null; // Drawn as batched points in updateStaticPoints().
       case 'cables':

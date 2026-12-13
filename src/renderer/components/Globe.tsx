@@ -122,7 +122,7 @@ import { PlaceLabelManager } from '../map/placeLabels';
 import type { AircraftFilter } from '../../shared/aircraft';
 import { AIRPORTS } from '../data/airports';
 import { applyVisualMode } from '../map/visualModes';
-import type { LayerId, LayerSnapshot, ViewState } from '../../shared/layers';
+import type { GeoRecord, LayerId, LayerSnapshot, ViewState } from '../../shared/layers';
 import type { Annotation, Camera } from '../lib/api';
 
 export type GlobeSelection = { kind: 'location' | 'alert' | 'quake' | 'airport'; id: string } | { kind: 'record'; layer: LayerId; id: string };
@@ -269,6 +269,8 @@ interface Props {
   sentinelOverlay?: SentinelOverlay | null;
   playback: PlaybackFrame | null;
   playbackActive: boolean;
+  /** Incident replay: fire detections acquired up to the replay time, drawn with the fire layer's style. */
+  incidentFires?: GeoRecord[] | null;
   google3dKey: string | null;
   /** Reported route airports for the selected aircraft (dashed; not the flown path). */
   routeLine?: RouteInfo | null;
@@ -1134,13 +1136,17 @@ export const Globe = forwardRef<GlobeHandle, Props>(function Globe(props, ref) {
         lr.setVisible(lid, true);
       }
     }
+    if (props.playbackActive && props.incidentFires) {
+      lr.update('fires', props.incidentFires, { selectedId: selRecord?.id ?? null, selectedLayer: selRecord?.layer ?? null, trackedId: null, aircraftFilter: props.aircraftFilter, vesselClasses: props.vesselClasses, smoothMotion: false, aircraftLabels: props.settings.aircraftLabels, vesselLabels: props.settings.vesselLabels, vehicleModels: false, modelBudget: 0 });
+      lr.setVisible('fires', true);
+    }
     const satsInReplay = props.playbackActive && props.layersOn.includes('satellites') && !!props.layerSnaps.satellites;
     if (satsInReplay) {
       lr.update('satellites', props.layerSnaps.satellites!.records, { selectedId: selRecord?.id ?? null, selectedLayer: selRecord?.layer ?? null, trackedId: null, aircraftFilter: props.aircraftFilter, vesselClasses: props.vesselClasses, smoothMotion: false, aircraftLabels: props.settings.aircraftLabels, vesselLabels: props.settings.vesselLabels, vehicleModels: false, modelBudget: 0 });
       lr.setVisible('satellites', true);
     }
     lr.setSatelliteTime(satsInReplay && props.playback ? new Date(props.playback.t) : null);
-  }, [props.playback, props.layerSnaps, props.layersOn, selRecord?.layer, selRecord?.id, props.playbackActive, ready, props.aircraftFilter, props.vesselClasses, props.settings.smoothMotion, props.settings.aircraftLabels, props.settings.vesselLabels, props.settings.vehicleModels, props.settings.renderQuality]);
+  }, [props.playback, props.incidentFires, props.layerSnaps, props.layersOn, selRecord?.layer, selRecord?.id, props.playbackActive, ready, props.aircraftFilter, props.vesselClasses, props.settings.smoothMotion, props.settings.aircraftLabels, props.settings.vesselLabels, props.settings.vehicleModels, props.settings.renderQuality]);
 
   // ----- dated imagery overlay -----
   const imageryLayersRef = useRef<ImageryLayer[]>([]);
@@ -1680,6 +1686,18 @@ export const Globe = forwardRef<GlobeHandle, Props>(function Globe(props, ref) {
           // Same vertical reference as live vehicles (sea level / ground on Google 3D tiles).
           position: Cartesian3.fromDegrees(p.lon, p.lat, layerRendererRef.current?.recordedHeight(p.layer, p) ?? (p.layer.startsWith('aircraft') ? Math.max(0, p.altM ?? 0) : 0)),
           point: { pixelSize: 7, color: Color.TRANSPARENT, outlineColor: Color.fromCssColorString(p.layer === 'vessels' ? '#7fc48d' : p.layer === 'transit' ? '#f2d24a' : '#e9f3fb'), outlineWidth: 2, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+          label: p.label ? {
+            text: p.label,
+            font: '600 11px "Segoe UI", sans-serif',
+            fillColor: Color.WHITE,
+            outlineColor: Color.BLACK,
+            outlineWidth: 3,
+            style: LabelStyle.FILL_AND_OUTLINE,
+            verticalOrigin: VerticalOrigin.BOTTOM,
+            pixelOffset: new Cartesian2(0, -9),
+            distanceDisplayCondition: new DistanceDisplayCondition(0, 2.5e6),
+            disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          } : undefined,
         });
       }
     }
