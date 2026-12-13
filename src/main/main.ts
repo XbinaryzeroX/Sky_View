@@ -2,7 +2,7 @@
 
 import { MarketService } from './markets';
 import { LemmyService } from './lemmy';
-import { app, BrowserWindow, contentTracing, dialog, ipcMain, Menu, nativeTheme, safeStorage, screen, session } from 'electron';
+import { app, BrowserWindow, contentTracing, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, screen, session } from 'electron';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { appendCrashLine, crashLine, ReloadGate, shouldRecover, stackSummary, type CrashKind } from './crashRecovery';
 import { join } from 'node:path';
@@ -31,9 +31,13 @@ import {
   rendererEntryUrl,
   serveAppProtocol,
   setRadioRelay,
+  setReceiverRelay,
+  setDongleRelay,
   setRendererRemoteOptions,
 } from './security';
 import { createRadio } from './radio';
+import { createReceiverRadio } from './receiverRadio';
+import { createDongle } from './dongle';
 import { AtlasStore } from './store';
 import { loadMainGeoid } from './geoid';
 
@@ -46,6 +50,8 @@ if (!app.isPackaged && process.env.ATLAS_WATCH_USER_DATA) app.setPath('userData'
 // The app was called Atlas Watch until 2026-11-17. Its data folder keeps that name so saved places, settings,
 // encrypted keys and history load unchanged after the rename to Sky_View.
 else if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', join(app.getPath('appData'), 'Atlas Watch'));
+// Windows shows notifications only for an app with an id; the installer registers this same id (electron-builder appId).
+if (process.platform === 'win32') app.setAppUserModelId('app.atlaswatch.desktop');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -92,6 +98,20 @@ async function openTextFile(filters: { name: string; extensions: string[] }[], m
 }
 
 let mcp: McpBridge | null = null;
+
+/** A Windows notification for a traffic-watch notice; clicking it brings the window forward and opens the notice. */
+function showTrafficNotice(n: { title: string; body: string; eventId: string }): void {
+  if (!Notification.isSupported()) return;
+  const note = new Notification({ title: n.title, body: n.body, silent: false });
+  note.on('click', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.send('trafficWatch:open', n.eventId);
+  });
+  note.show();
+}
 
 function scheduleStateEmit(): void {
   if (emitTimer) return;
@@ -315,6 +335,8 @@ app.whenReady().then(async () => {
     ais,
     aisConfigured: () => secrets.has('aisstream'),
     emit: scheduleLayerEmit,
+    onTrafficWatchChange: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('trafficWatch:changed'); },
+    notify: showTrafficNotice,
     log,
   });
 
@@ -348,6 +370,10 @@ app.whenReady().then(async () => {
   };
   const radio = createRadio(fetchJson, ua);
   setRadioRelay(radio.relay);
+  const receiver = createReceiverRadio(store, ua);
+  setReceiverRelay(receiver.relay);
+  const dongle = createDongle(store, { onChange: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('dongle:status', dongle.status()); } });
+  setDongleRelay(dongle.relay);
   mcp = new McpBridge({
     userDataDir: app.getPath('userData'),
     serverScript: join(__dirname, '..', 'mcp', 'sky-view-mcp.cjs'),
@@ -364,7 +390,7 @@ app.whenReady().then(async () => {
   });
   const bridge = mcp;
   if (core.settings.mcpEnabled) void bridge.setEnabled(true).catch((e: Error) => log(`AI agent bridge: ${e.message}`));
-  const handlers = createHandlers(core, store, fetchJson, platform, { layers, providers, markets, lemmy, userAgent: ua, radio, mcp: { status: (on) => bridge.status(on), runtime: process.execPath } });
+  const handlers = createHandlers(core, store, fetchJson, platform, { layers, providers, markets, lemmy, userAgent: ua, radio, receiver, dongle, mcp: { status: (on) => bridge.status(on), runtime: process.execPath } });
   const baseSettingsUpdate = handlers[IPC.settingsUpdate];
   handlers[IPC.settingsUpdate] = async (args) => {
     const r = await baseSettingsUpdate(args);

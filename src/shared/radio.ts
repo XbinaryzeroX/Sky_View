@@ -2,7 +2,8 @@
 // domain). Stations stream from their own servers; the app plays them through its audio relay, looked up only by a
 // station id the directory returned. Scanner and ATC entries are third-party relays listed by volunteers.
 
-import { isValidLat, isValidLon } from './geo';
+import { geodesicDistanceKm, isValidLat, isValidLon } from './geo';
+import type { GeoRecord, ViewState } from './layers';
 import { cleanText } from './normalize';
 
 export const RADIO_API = 'https://de1.api.radio-browser.info';
@@ -123,4 +124,56 @@ export function isAudioType(contentType: string | null): boolean {
   const t = (contentType ?? '').toLowerCase().split(';')[0].trim();
   if (/mpegurl|x-scpls|playlist/.test(t)) return false;
   return t.startsWith('audio/') || t === 'application/ogg' || t === 'application/octet-stream';
+}
+
+// ---------------------------------------------------------------- radio stations map layer
+
+/** Above this camera height the broadcast layer shows the most-played located stations worldwide instead of those near the view. */
+export const RADIO_LAYER_WORLD_HEIGHT_M = 4_000_000;
+const RADIO_LAYER_MAX_KM = 2000;
+// Scanner and air-traffic relays are rare (fewer than 10 located ones worldwide on 2026-12-08) and seldom popular,
+// so the live radio layer asks for them by tag, worldwide, instead of near the view.
+export const LIVE_RADIO_TAGS = ['scanner', 'police', 'dispatch', 'atc', 'aviation', 'air traffic control'];
+const located = () => new URLSearchParams({ has_geo_info: 'true', hidebroken: 'true', order: 'clickcount', reverse: 'true' });
+
+/** Fixed Radio Browser search URLs for the live radio layer: located scanner and air-traffic relays worldwide. */
+export function liveRadioUrls(): string[] {
+  return LIVE_RADIO_TAGS.map((tag) => {
+    const p = located();
+    p.set('tag', tag);
+    p.set('limit', '200');
+    return `${RADIO_API}/json/stations/search?${p.toString()}`;
+  });
+}
+
+/** Fixed Radio Browser search URL for the broadcast stations layer: located stations near the view, or worldwide. */
+export function radioLayerUrls(view: ViewState | null): { urls: string[]; radiusKm: number | null } {
+  const p = located();
+  let radiusKm: number | null = null;
+  if (view && view.heightM <= RADIO_LAYER_WORLD_HEIGHT_M && isValidLat(view.lat) && isValidLon(view.lon)) {
+    const [w, s, e, n] = view.bbox;
+    // Half the view's diagonal, from the centre to its farthest corner; a box across the date line still measures correctly.
+    const corner = Math.max(geodesicDistanceKm(view.lat, view.lon, n, w), geodesicDistanceKm(view.lat, view.lon, s, e));
+    radiusKm = Math.round(Math.min(RADIO_LAYER_MAX_KM, Math.max(25, Number.isFinite(corner) ? corner : RADIO_LAYER_MAX_KM)));
+    p.set('geo_lat', view.lat.toFixed(3));
+    p.set('geo_long', view.lon.toFixed(3));
+    p.set('geo_distance', String(radiusKm * 1000));
+  }
+  p.set('limit', '400');
+  return { urls: [`${RADIO_API}/json/stations/search?${p.toString()}`], radiusKm };
+}
+
+/** Located stations → map records (stations without a usable position are left out, never placed at a guess). */
+export function stationRecords(stations: readonly RadioStation[]): GeoRecord[] {
+  const out: GeoRecord[] = [];
+  for (const s of stations) {
+    if (s.lat === null || s.lon === null || (s.lat === 0 && s.lon === 0)) continue;
+    out.push({
+      id: s.id, lat: s.lat, lon: s.lon, altM: null, heading: null, speedKts: null,
+      label: s.name, category: s.kind, observedAt: null, sourceUrl: null,
+      source: 'Radio Browser (location as listed by the station)',
+      props: { country: s.country, codec: s.codec, bitrateKbps: s.bitrate, tags: s.tags.slice(0, 6).join(', ') || null },
+    });
+  }
+  return out;
 }

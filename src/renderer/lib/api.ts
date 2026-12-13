@@ -12,6 +12,10 @@ import type { FlightPath } from '../../shared/flightPath';
 import type { LaunchTimeline } from '../../shared/launchTimeline';
 import type { AskAnswer } from '../../shared/askPlanet';
 import type { RadioQuery, RadioStation } from '../../shared/radio';
+import type { ReceiverChannel, ReceiverChannelInput } from '../../shared/receiverRadio';
+import type { TrafficWatchInput, TrafficWatchState } from '../../shared/trafficWatch';
+import type { IncidentQuery, IncidentReport } from '../../shared/incident';
+import type { DongleSettings, DongleStatus, DongleTune } from '../../shared/dongle';
 import type { WindField } from '../../shared/wind';
 import type { DatedFlightStatus } from '../../shared/flightStatus';
 import type { VehicleInfo } from '../../shared/vehicleInfo';
@@ -94,6 +98,13 @@ export interface AtlasApi {
   voiceTranscribe(audio: Uint8Array, mime: 'audio/webm' | 'audio/ogg' | 'audio/mp4'): Promise<{ text: string }>;
   /** Searches the Radio Browser directory; play a result at app://atlas/radio-stream/<id>. */
   radioSearch(q: RadioQuery): Promise<{ stations: RadioStation[]; note: string | null }>;
+  /** Your own receiver's saved stream channels; play one at app://atlas/receiver-stream/<id>. */
+  receiverList(): Promise<ReceiverChannel[]>;
+  /** Adds (id null) or replaces a channel; returns the saved list. Refused addresses throw a plain explanation. */
+  receiverSave(c: ReceiverChannelInput): Promise<ReceiverChannel[]>;
+  receiverRemove(id: string): Promise<ReceiverChannel[]>;
+  /** Connects to the channel, checks it sends audio, and disconnects. */
+  receiverTest(id: string): Promise<{ ok: boolean; message: string }>;
   /** Recent Sentinel-2 scenes (newest first) covering a box [west, south, east, north]. */
   sentinelSearch(box: [number, number, number, number], maxCloud: number): Promise<{ scenes: SentinelSceneSummary[]; skipped: number }>;
   /** A north-up true-colour PNG of one scene, cut to the box. */
@@ -103,6 +114,29 @@ export interface AtlasApi {
   mcpStatus(): Promise<McpStatusInfo>;
   /** Background recording of a watch area for replay. */
   recordingStatus(): Promise<import('../../shared/watchAreas').AreaRecordingStatus>;
+  /** Watches of drawn areas for aircraft, ships and fires entering them, with their saved notices. */
+  trafficWatchState(): Promise<TrafficWatchState>;
+  /** Adds or replaces the watch of one area; returns the new state. */
+  trafficWatchPut(rule: TrafficWatchInput): Promise<TrafficWatchState>;
+  trafficWatchRemove(areaId: string): Promise<TrafficWatchState>;
+  trafficWatchRead(ids: string[]): Promise<TrafficWatchState>;
+  /** Everything recorded in one area and window: vehicles, fires, alerts, earthquakes and watch notices. */
+  incidentReport(q: IncidentQuery): Promise<IncidentReport>;
+  /** Saves the incident briefing; resolves to the saved path, or null when cancelled. */
+  incidentExport(q: IncidentQuery, format: 'html' | 'pdf'): Promise<string | null>;
+  /** Your own USB dongle (RTL-SDR) through rtl_tcp: saved settings and the current tuning. */
+  dongleGet(): Promise<{ settings: DongleSettings; status: DongleStatus }>;
+  /** Saves the settings; a refused address throws a plain explanation. */
+  dongleSave(settings: DongleSettings): Promise<DongleStatus>;
+  /** Connects to rtl_tcp, reads its greeting and disconnects. */
+  dongleTest(): Promise<{ ok: boolean; message: string }>;
+  /** Tunes the dongle; play the returned token at app://atlas/dongle-stream/<token>. */
+  dongleTune(t: DongleTune): Promise<{ token: string; status: DongleStatus }>;
+  dongleStop(): Promise<DongleStatus>;
+  /** Tuning, signal level and errors while the dongle is in use (at most twice a second). */
+  onDongleStatus(cb: (status: DongleStatus) => void): () => void;
+  /** Traffic-watch state changed, or a Windows notification for one notice was clicked. */
+  onTrafficWatch(cb: (msg: { type: 'changed' } | { type: 'open'; eventId: string }) => void): () => void;
   /** Your own receiver's position, or null when none is configured or it publishes no location. */
   sdrReceiver(): Promise<{ lat: number; lon: number; version: string | null } | null>;
   /** An AI agent changed the shared canvas. */

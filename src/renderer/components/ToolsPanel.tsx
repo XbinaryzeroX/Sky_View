@@ -8,6 +8,7 @@ import { GeoJsonTools } from './GeoJsonTools';
 import { StreetViewAction } from './StreetViewAction';
 import { EventFields } from './EventFields';
 import { AreaWatchControl, AreaWatchStatus, type AreaWatchControls } from './AreaWatchControl';
+import { TrafficWatchControl, type TrafficWatchControls } from './TrafficWatchControl';
 
 interface Props {
   mode?: 'tools' | 'scenes';
@@ -23,6 +24,7 @@ interface Props {
   onAnnotationDelete(id: string): void;
   onAnnotationsImported?(annotations: Annotation[]): void;
   areaWatch?: AreaWatchControls;
+  trafficWatch?: TrafficWatchControls;
   getStreetViewCenter?(): { lat: number; lon: number } | null;
   onFlyTo(lon: number, lat: number): void;
   views: SavedView[];
@@ -174,6 +176,7 @@ export function ToolsPanel(p: Props) {
                 </details>
                 {(!a.source || a.source === 'user') && <EventFields a={a} onChange={p.onAnnotationChange} />}
                 {a.kind === 'area' && p.areaWatch && <AreaWatchControl area={a} controls={p.areaWatch} rule={watchRules.get(a.id)} matchCount={matchCounts.get(a.id) ?? 0} quakeMinMagnitude={p.settings.quakeMinMagnitude} />}
+                {a.kind === 'area' && p.trafficWatch && <TrafficWatchControl area={a} controls={p.trafficWatch} />}
               </li>
             );
           })}

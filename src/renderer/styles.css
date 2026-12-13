@@ -3784,6 +3784,15 @@ h2 {
 .radio-now input[type='range'] { width: 70px; accent-color: var(--accent); }
 .radio-now .small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
 .radio-error .small { color: var(--amber); }
+.receiver-radio { display: grid; gap: 10px; }
+.receiver-radio .radio-name .small[role='status'] { white-space: normal; }
+.receiver-ok { color: var(--ok); }
+.receiver-form { display: grid; gap: 2px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); }
+.receiver-form .field { margin-bottom: 6px; }
+.receiver-form-actions { display: flex; gap: 6px; }
+.atc-receiver { display: grid; gap: 6px; }
+.station-play { display: grid; gap: 6px; justify-items: start; }
+.station-play .btn { display: inline-flex; align-items: center; gap: 6px; }
 
 /* ── Record details: icon header, key facts, source list ── */
 .details-head-icon { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; align-items: start; }
@@ -3888,3 +3897,30 @@ h2 {
 
 /* ---- Map stopped (WebGL context lost repeatedly) ---- */
 .map-stopped { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); max-width: 420px; padding: 14px 18px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); z-index: 5; }
+
+/* ---- Aircraft colour key (traffic bar) ---- */
+.alt-legend .role-key { display: inline-flex; align-items: center; gap: 6px; margin-right: 10px; white-space: nowrap; }
+.alt-legend .role-key i { width: 10px; height: 10px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, 0.55); display: inline-block; }
+
+/* Incident replay panel and traffic-watch notices (2026-12-13). */
+.incident-panel { width: 360px; }
+.incident-form { display: grid; gap: 8px; }
+.incident-form .field { display: grid; gap: 3px; }
+.incident-form select, .incident-form input[type='datetime-local'] { min-width: 0; width: 100%; }
+.incident-times { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.incident-report { display: grid; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.incident-report p { margin: 0; overflow-wrap: anywhere; }
+.incident-report .btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.incident-timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.incident-timeline .rec-item { width: 100%; }
+.incident-timeline .tag { min-width: 4.2em; text-align: center; }
+.incident-fire, .incident-notice { border-color: var(--amber); }
+.incident-quake, .incident-alert { border-color: var(--red); }
+.traffic-notice { display: flex; align-items: center; gap: 6px; }
+.traffic-notice .rec-item { flex: 1; min-width: 0; }
+.dongle-setup { display: grid; gap: 8px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+.dongle-setup code { font-family: var(--mono); font-size: 11px; }
+.dongle-port { max-width: 7em; }
+.dongle-tuner { display: grid; gap: 6px; }
+.dongle-meter { overflow-wrap: anywhere; }
+.atc-tune { white-space: nowrap; }

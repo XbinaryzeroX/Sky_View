@@ -10,6 +10,7 @@ import type { AnnotationWatchPlan } from './areaWatches';
 import { MAX_STORED_ANNOTATIONS, previewGeoJsonAnnotations, type AnnotationDocument, type GeoJsonImportResult } from '../shared/geojsonAnnotations';
 import { areaWatchEventSchema, areaWatchRuleSchema, MAX_AREA_WATCH_EVENTS, MAX_AREA_WATCH_RULES, type AreaWatchEvent, type AreaWatchRule, type AreaWatchState } from '../shared/areaWatch';
 import { TimelineArchive, type TimelineObservation, type TimelineStats } from './timeline';
+import { MAX_TRAFFIC_WATCH_EVENTS, trafficWatchEventSchema, trafficWatchRuleSchema, type TrafficWatchEvent, type TrafficWatchRule } from '../shared/trafficWatch';
 import { LayerFrameArchive } from './layerFrames';
 import type { FrameLayer, RecordedLayerFrame } from '../shared/timeline';
 import type { GeoRecord } from '../shared/layers';
@@ -44,6 +45,12 @@ export type DocTable = 'annotations' | 'saved_views' | 'boards' | 'people' | 'pl
 export interface StoredAreaWatchRule { rule: AreaWatchRule; geometryKey: string }
 export interface AreaWatchMatch { event: AreaWatchEvent; aliases: string[] }
 export const MAX_AREA_WATCH_SEEN = 50_000;
+/** Fire ids already reported per traffic-watch area. */
+export const MAX_TRAFFIC_SEEN = 100_000;
+/** Recorded fire detections for incident replay; about 150 bytes each. */
+export const MAX_FIRE_DETECTIONS = 300_000;
+/** Last known label per tracked object, for incident replay. */
+export const MAX_TRACK_LABELS = 200_000;
 
 function rowToHistory(r: Row): HistoryRecord {
   return {
@@ -145,6 +152,31 @@ export class AtlasStore {
         PRIMARY KEY (layer, rid, t)
       );
       CREATE INDEX IF NOT EXISTS idx_track_t ON track_points(t);
+      CREATE TABLE IF NOT EXISTS traffic_watch_rules (
+        area_id TEXT PRIMARY KEY REFERENCES annotations(id) ON DELETE CASCADE,
+        data TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS traffic_watch_events (
+        id TEXT PRIMARY KEY, area_id TEXT NOT NULL REFERENCES traffic_watch_rules(area_id) ON DELETE CASCADE,
+        detected_at TEXT NOT NULL, data TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_traffic_watch_event_time ON traffic_watch_events(detected_at);
+      CREATE TABLE IF NOT EXISTS traffic_watch_seen (
+        area_id TEXT NOT NULL REFERENCES traffic_watch_rules(area_id) ON DELETE CASCADE,
+        key TEXT NOT NULL, seen_at TEXT NOT NULL,
+        PRIMARY KEY (area_id, key)
+      );
+      CREATE INDEX IF NOT EXISTS idx_traffic_watch_seen_time ON traffic_watch_seen(seen_at);
+      CREATE TABLE IF NOT EXISTS track_labels (
+        layer TEXT NOT NULL, rid TEXT NOT NULL, label TEXT NOT NULL, detail TEXT, updated_at TEXT NOT NULL,
+        PRIMARY KEY (layer, rid)
+      );
+      CREATE INDEX IF NOT EXISTS idx_track_labels_time ON track_labels(updated_at);
+      CREATE TABLE IF NOT EXISTS fire_detections (
+        id TEXT PRIMARY KEY, lat REAL NOT NULL, lon REAL NOT NULL, acquired_at TEXT NOT NULL,
+        retrieved_at TEXT NOT NULL, data TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_fire_detections_time ON fire_detections(acquired_at);
     `);
     // Added later: whether an aircraft was reported on the ground (1/0); NULL for older rows and other layers.
     const cols = this.db.prepare('PRAGMA table_info(track_points)').all() as Row[];
@@ -434,6 +466,148 @@ export class AtlasStore {
     });
   }
 
+  // ---------- traffic watches (aircraft, ships and fires entering a drawn area) ----------
+  trafficWatchRules(): TrafficWatchRule[] {
+    const out: TrafficWatchRule[] = [];
+    for (const row of this.db.prepare('SELECT data FROM traffic_watch_rules ORDER BY area_id').all() as Row[]) {
+      try { const r = trafficWatchRuleSchema.safeParse(JSON.parse(String(row.data))); if (r.success) out.push(r.data); } catch { /* skip unreadable rule */ }
+    }
+    return out;
+  }
+
+  putTrafficWatchRule(rule: TrafficWatchRule): void {
+    const r = trafficWatchRuleSchema.parse(rule);
+    this.db.prepare('INSERT INTO traffic_watch_rules(area_id, data) VALUES (?, ?) ON CONFLICT(area_id) DO UPDATE SET data = excluded.data').run(r.areaId, JSON.stringify(r));
+  }
+
+  deleteTrafficWatch(areaId: string): boolean {
+    return Number(this.db.prepare('DELETE FROM traffic_watch_rules WHERE area_id = ?').run(areaId).changes) > 0;
+  }
+
+  trafficWatchEvents(limit = 300): TrafficWatchEvent[] {
+    const out: TrafficWatchEvent[] = [];
+    for (const row of this.db.prepare('SELECT data FROM traffic_watch_events ORDER BY detected_at DESC, id DESC LIMIT ?').all(limit) as Row[]) {
+      try { const r = trafficWatchEventSchema.safeParse(JSON.parse(String(row.data))); if (r.success) out.push(r.data); } catch { /* skip unreadable event */ }
+    }
+    return out;
+  }
+
+  /** Events whose detection time falls in [from, to], for incident replay. */
+  trafficWatchEventsBetween(from: string, to: string, limit = 2000): TrafficWatchEvent[] {
+    const out: TrafficWatchEvent[] = [];
+    for (const row of this.db.prepare('SELECT data FROM traffic_watch_events WHERE detected_at >= ? AND detected_at <= ? ORDER BY detected_at LIMIT ?').all(from, to, limit) as Row[]) {
+      try { const r = trafficWatchEventSchema.safeParse(JSON.parse(String(row.data))); if (r.success) out.push(r.data); } catch { /* skip */ }
+    }
+    return out;
+  }
+
+  /** Stores new events and fire ids atomically, then trims to the event limit (oldest first). */
+  commitTrafficWatch(events: readonly TrafficWatchEvent[], seen: readonly { areaId: string; key: string }[], at: string): void {
+    this.tx(() => {
+      const rule = this.db.prepare('SELECT 1 FROM traffic_watch_rules WHERE area_id = ?');
+      const ins = this.db.prepare('INSERT OR IGNORE INTO traffic_watch_events(id, area_id, detected_at, data) VALUES (?, ?, ?, ?)');
+      for (const e of events) {
+        const ev = trafficWatchEventSchema.parse(e);
+        // The rule may have been removed while its check was in flight.
+        if (rule.get(ev.areaId)) ins.run(ev.id, ev.areaId, ev.detectedAt, JSON.stringify(ev));
+      }
+      const mark = this.db.prepare('INSERT OR IGNORE INTO traffic_watch_seen(area_id, key, seen_at) VALUES (?, ?, ?)');
+      for (const s of seen) if (rule.get(s.areaId)) mark.run(s.areaId, s.key, at);
+      this.db.prepare('DELETE FROM traffic_watch_events WHERE id IN (SELECT id FROM traffic_watch_events ORDER BY detected_at DESC, id DESC LIMIT -1 OFFSET ?)').run(MAX_TRAFFIC_WATCH_EVENTS);
+      this.db.prepare('DELETE FROM traffic_watch_seen WHERE rowid IN (SELECT rowid FROM traffic_watch_seen ORDER BY seen_at DESC LIMIT -1 OFFSET ?)').run(MAX_TRAFFIC_SEEN);
+    });
+  }
+
+  trafficSeen(areaId: string): Set<string> {
+    return new Set((this.db.prepare('SELECT key FROM traffic_watch_seen WHERE area_id = ?').all(areaId) as Row[]).map((r) => String(r.key)));
+  }
+
+  pruneTrafficSeen(before: string): void {
+    this.db.prepare('DELETE FROM traffic_watch_seen WHERE seen_at < ?').run(before);
+  }
+
+  readTrafficWatchEvents(ids: readonly string[]): void {
+    if (ids.length > MAX_TRAFFIC_WATCH_EVENTS) throw new Error('Too many traffic-watch event IDs.');
+    this.tx(() => {
+      const get = this.db.prepare('SELECT data FROM traffic_watch_events WHERE id = ?');
+      const put = this.db.prepare('UPDATE traffic_watch_events SET data = ? WHERE id = ?');
+      for (const id of new Set(ids)) {
+        const row = get.get(id) as Row | undefined;
+        if (!row) continue;
+        const parsed = trafficWatchEventSchema.safeParse(JSON.parse(String(row.data)));
+        if (parsed.success) put.run(JSON.stringify({ ...parsed.data, read: true }), id);
+      }
+    });
+  }
+
+  // ---------- labels and fire detections kept for incident replay ----------
+  /** Last reported label of each tracked object (callsign, ship name). Only observations; nothing inferred. */
+  putTrackLabels(layer: string, items: readonly { rid: string; label: string; detail: string | null }[], at: string): void {
+    if (!items.length) return;
+    this.tx(() => {
+      const up = this.db.prepare('INSERT INTO track_labels(layer, rid, label, detail, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(layer, rid) DO UPDATE SET label = excluded.label, detail = excluded.detail, updated_at = excluded.updated_at');
+      for (const i of items) up.run(layer, i.rid.slice(0, 120), i.label.slice(0, 80), i.detail?.slice(0, 200) ?? null, at);
+    });
+  }
+
+  trackLabels(keys: readonly { layer: string; rid: string }[]): Map<string, { label: string; detail: string | null }> {
+    const out = new Map<string, { label: string; detail: string | null }>();
+    const get = this.db.prepare('SELECT label, detail FROM track_labels WHERE layer = ? AND rid = ?');
+    for (const k of keys) {
+      const r = get.get(k.layer, k.rid) as Row | undefined;
+      if (r) out.set(`${k.layer}\0${k.rid}`, { label: String(r.label), detail: (r.detail as string | null) ?? null });
+    }
+    return out;
+  }
+
+  /** Records fire detections once each (by publisher-derived id). Returns how many were new. */
+  addFireDetections(records: readonly GeoRecord[], retrievedAt: string): number {
+    if (!records.length) return 0;
+    return this.tx(() => {
+      const ins = this.db.prepare('INSERT OR IGNORE INTO fire_detections(id, lat, lon, acquired_at, retrieved_at, data) VALUES (?, ?, ?, ?, ?, ?)');
+      let n = 0;
+      for (const r of records) {
+        if (!r.observedAt || !Number.isFinite(r.lat) || !Number.isFinite(r.lon)) continue;
+        n += Number(ins.run(r.id.slice(0, 160), r.lat, r.lon, r.observedAt, retrievedAt, JSON.stringify({ label: r.label, category: r.category, source: r.source, props: r.props })).changes);
+      }
+      const count = Number((this.db.prepare('SELECT COUNT(*) AS n FROM fire_detections').get() as Row).n);
+      if (count > MAX_FIRE_DETECTIONS) this.db.prepare('DELETE FROM fire_detections WHERE rowid IN (SELECT rowid FROM fire_detections ORDER BY acquired_at ASC LIMIT ?)').run(count - MAX_FIRE_DETECTIONS);
+      return n;
+    });
+  }
+
+  /** Fire detections acquired in [from, to] inside a box (west may exceed east across the date line). */
+  firesIn(box: readonly [number, number, number, number], from: string, to: string, limit = 5000): { id: string; lat: number; lon: number; acquiredAt: string; retrievedAt: string; label: string; source: string; props: Record<string, unknown> }[] {
+    const [w, s, e, n] = box;
+    const lonSql = w <= e ? '(lon >= ? AND lon <= ?)' : '(lon >= ? OR lon <= ?)';
+    const rows = this.db.prepare(`SELECT id, lat, lon, acquired_at, retrieved_at, data FROM fire_detections WHERE acquired_at >= ? AND acquired_at <= ? AND lat >= ? AND lat <= ? AND ${lonSql} ORDER BY acquired_at LIMIT ?`)
+      .all(from, to, s, n, w, e, limit) as Row[];
+    return rows.map((r) => {
+      let d: { label?: unknown; source?: unknown; props?: unknown } = {};
+      try { d = JSON.parse(String(r.data)); } catch { /* keep position only */ }
+      return { id: String(r.id), lat: Number(r.lat), lon: Number(r.lon), acquiredAt: String(r.acquired_at), retrievedAt: String(r.retrieved_at),
+        label: typeof d.label === 'string' ? d.label : 'Fire detection', source: typeof d.source === 'string' ? d.source : 'NASA FIRMS',
+        props: d.props && typeof d.props === 'object' ? d.props as Record<string, unknown> : {} };
+    });
+  }
+
+  /** Recorded movement fixes in [from, to] inside a box, oldest first. */
+  trackPointsIn(box: readonly [number, number, number, number], from: string, to: string, limit = 200_000): { layer: string; rid: string; t: string; lat: number; lon: number; altM: number | null; heading: number | null }[] {
+    const [w, s, e, n] = box;
+    const lonSql = w <= e ? '(lon >= ? AND lon <= ?)' : '(lon >= ? OR lon <= ?)';
+    return (this.db.prepare(`SELECT layer, rid, t, lat, lon, alt, heading FROM track_points WHERE t >= ? AND t <= ? AND lat >= ? AND lat <= ? AND ${lonSql} ORDER BY t LIMIT ?`)
+      .all(from, to, s, n, w, e, limit) as Row[])
+      .map((r) => ({ layer: String(r.layer), rid: String(r.rid), t: String(r.t), lat: Number(r.lat), lon: Number(r.lon), altM: (r.alt as number | null) ?? null, heading: (r.heading as number | null) ?? null }));
+  }
+
+  /** History events (USGS quakes, NWS alerts and others) with a point inside a box and an event time in [from, to]. */
+  historyIn(box: readonly [number, number, number, number], from: string, to: string, limit = 500): HistoryRecord[] {
+    const [w, s, e, n] = box;
+    const lonSql = w <= e ? '(lon >= ? AND lon <= ?)' : '(lon >= ? OR lon <= ?)';
+    return (this.db.prepare(`SELECT * FROM events WHERE lat IS NOT NULL AND lon IS NOT NULL AND COALESCE(event_time, first_observed) >= ? AND COALESCE(event_time, first_observed) <= ? AND lat >= ? AND lat <= ? AND ${lonSql} ORDER BY COALESCE(event_time, first_observed) LIMIT ?`)
+      .all(from, to, s, n, w, e, limit) as Row[]).map(rowToHistory);
+  }
+
   // ---------- recorded track points (observed positions only) ----------
   addTrackPoints(layer: string, pts: { rid: string; t: string; lat: number; lon: number; alt: number | null; heading: number | null; ground?: boolean | null }[]): number {
     if (pts.length === 0) return 0;
@@ -508,6 +682,10 @@ export class AtlasStore {
   pruneTracks(retentionHours: number, maxPoints: number, now: Date): number {
     const cutoff = new Date(now.getTime() - retentionHours * 3600_000).toISOString();
     let removed = Number(this.db.prepare('DELETE FROM track_points WHERE t < ?').run(cutoff).changes);
+    this.db.prepare('DELETE FROM track_labels WHERE updated_at < ?').run(cutoff);
+    this.db.prepare('DELETE FROM fire_detections WHERE acquired_at < ?').run(cutoff);
+    const labels = Number((this.db.prepare('SELECT COUNT(*) AS n FROM track_labels').get() as Row).n);
+    if (labels > MAX_TRACK_LABELS) this.db.prepare('DELETE FROM track_labels WHERE rowid IN (SELECT rowid FROM track_labels ORDER BY updated_at ASC LIMIT ?)').run(labels - MAX_TRACK_LABELS);
     const count = Number((this.db.prepare('SELECT COUNT(*) AS n FROM track_points').get() as Row).n);
     if (count > maxPoints) {
       removed += Number(this.db.prepare('DELETE FROM track_points WHERE rowid IN (SELECT rowid FROM track_points ORDER BY t ASC LIMIT ?)').run(count - maxPoints).changes);

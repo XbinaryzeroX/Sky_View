@@ -1,4 +1,4 @@
-import { Cable, Camera, Car, Waves, ChevronLeft, ChevronRight, Cloud, CloudSun, Leaf, Orbit, Pause, Plane, Play, Shield, Ship, TriangleAlert, Wind, Zap } from 'lucide-react';
+import { Cable, Camera, Car, Waves, ChevronLeft, ChevronRight, Cloud, CloudSun, Leaf, Orbit, Pause, Plane, Play, RadioTower, Shield, Ship, TriangleAlert, Wind, Zap } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LAYER_GROUPS, LAYER_IDS, LAYERS, TEMPORAL_LABEL, type LayerGroup, type LayerId, type LayerSnapshot } from '../../shared/layers';
 import type { ArchiveImage } from '../../shared/satelliteYears';
@@ -156,7 +156,7 @@ function LiveTab({ settings, snaps, onPatch, alertsContent, airportsOn, onAirpor
   };
   const needle = query.trim().toLowerCase();
   const matches = (id: LayerId) => !needle || [LAYERS[id].name, LAYERS[id].source, LAYERS[id].group].join(' ').toLowerCase().includes(needle);
-  const icons: Record<LayerGroup, typeof Plane> = { 'Air traffic': Plane, 'Sea and ground traffic': Ship, Space: Orbit, Weather: Cloud, Hazards: TriangleAlert, Cameras: Camera, Infrastructure: Cable, 'Military and surveillance': Shield, Nature: Leaf };
+  const icons: Record<LayerGroup, typeof Plane> = { 'Air traffic': Plane, 'Sea and ground traffic': Ship, Space: Orbit, Weather: Cloud, Hazards: TriangleAlert, Cameras: Camera, Infrastructure: Cable, 'Military and surveillance': Shield, Nature: Leaf, 'Live radio': RadioTower };
   return (
     <>
       <input className="view-name layer-search" value={query} onChange={event => setQuery(event.target.value)}
@@ -241,7 +241,7 @@ function LiveTab({ settings, snaps, onPatch, alertsContent, airportsOn, onAirpor
                         {status.error && <p className="err-text">Last refresh failed: {status.error}{status.lastSuccessAt ? ' (showing previous data)' : ''}</p>}
                         <button className="link-btn small" onClick={() => void api.refreshLayer(id)}>Refresh</button>
                       </>}
-                      {enabled && id === 'trafficFlow' && <p className="muted">Simulated traffic: moving dots on the New York and Paris roads (the sources that publish road shapes). Each dot is invented; its speed is the road’s measured speed (Paris: assumed from the published state) and the number of dots follows the published flow count where there is one, otherwise a typical density for the state. Direction of travel is not published, so dots follow the line’s drawn order. Roads with unknown readings get none. Shown when zoomed in below about 60 km; still with reduced motion.</p>}
+                      {enabled && id === 'trafficFlow' && <p className="muted">Simulated traffic: moving dots on the New York and Paris roads (the sources that publish road shapes). Each dot is invented; its speed is the road’s measured speed (Paris: assumed from the published state) and the number of dots follows the published flow count where there is one, otherwise a typical density for the state. Direction of travel is not published, so dots follow the line’s drawn order. Dots are spread across two assumed lanes; no source here publishes per-lane counts or speeds, so every lane moves at the road’s one speed. Roads with unknown readings get none. Shown when zoomed in below about 60 km; still with reduced motion.</p>}
                       {enabled && id === 'aircraft' && <ReceiverCoverage records={snaps.aircraft?.records ?? []} />}
                       {enabled && id === 'fires' && (
                         <select aria-label="Fire detection region" value={settings.firmsRegion}

@@ -6,6 +6,10 @@ import './playbackBar.css';
 type Phase = 'range-loading' | 'loading' | 'ready' | 'empty' | 'error';
 interface Props {
   initialCursor?: string | null;
+  /** Incident replay: the slider and Play stay inside this window instead of the whole retained timeline. */
+  window?: { from: string; to: string } | null;
+  /** Shown after the PLAYBACK label, e.g. the incident area. */
+  scopeLabel?: string | null;
   onCursor?(time: string): void;
   onFrame(frame: TimelineFrame | null): void;
   onExit(): void;
@@ -99,7 +103,14 @@ export function PlaybackFrameStatus({ frame, movementRecorded }: { frame: Timeli
 }
 
 /** Shared recorded cursor: movement fixes and NWS/USGS retrievals, never live substitution. */
-export function PlaybackBar({ initialCursor, onCursor, onFrame, onExit }: Props) {
+function windowBounds(w: Props['window']): [number, number] | null {
+  if (!w) return null;
+  const a = Date.parse(w.from), b = Date.parse(w.to);
+  return Number.isFinite(a) && Number.isFinite(b) && a < b ? [a, b] : null;
+}
+
+export function PlaybackBar({ initialCursor, window: playWindow, scopeLabel, onCursor, onFrame, onExit }: Props) {
+  const fixedBounds = windowBounds(playWindow);
   const barRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const bar = barRef.current;
@@ -185,7 +196,7 @@ export function PlaybackBar({ initialCursor, onCursor, onFrame, onExit }: Props)
   }, [initialCursor, seek]);
 
   useEffect(() => {
-    const bounds = timelineBounds(range);
+    const bounds = fixedBounds ?? timelineBounds(range);
     if (!playing || !bounds || phase !== 'ready') return;
     const timer = setInterval(() => {
       const current = cursorRef.current;
@@ -195,16 +206,16 @@ export function PlaybackBar({ initialCursor, onCursor, onFrame, onExit }: Props)
       if (next === bounds[1]) setPlaying(false);
     }, 1000);
     return () => clearInterval(timer);
-  }, [playing, speed, range, seek, phase]);
+  }, [playing, speed, range, seek, phase, fixedBounds?.[0], fixedBounds?.[1]]);
 
-  const bounds = timelineBounds(range);
+  const bounds = fixedBounds ?? timelineBounds(range);
   const initial = initialCursor == null ? null : Date.parse(initialCursor);
   const initialTime = initial !== null && Number.isFinite(initial) ? initial : null;
   const beforeRange = t !== null && bounds && t < bounds[0], afterRange = t !== null && bounds && t > bounds[1];
   const canPlay = !!bounds && bounds[0] < bounds[1] && t !== null && !beforeRange && !afterRange;
   const exit = () => { alive.current = false; loader.current?.dispose(); rangeGeneration.current++; setPlaying(false); callbacks.current.onFrame(null); callbacks.current.onExit(); };
   return <div ref={barRef} className="playback" role="region" aria-label="Playback" data-playback-phase={phase} data-playback-cursor={t === null ? '' : iso(t)}>
-    <strong className="pb-label">PLAYBACK · recorded observations, not live</strong>
+    <strong className="pb-label">PLAYBACK · recorded observations, not live{scopeLabel ? ` · ${scopeLabel}` : ''}</strong>
     <button className="btn small-btn" disabled={!canPlay} onClick={() => {
       if (!playing && bounds && t !== null && t >= bounds[1]) seek(bounds[0]);
       setPlaying(!playing);

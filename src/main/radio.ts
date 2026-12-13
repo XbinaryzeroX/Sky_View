@@ -48,11 +48,26 @@ export function createRadio(fetchJson: FetchJson, userAgent: () => string) {
     void fetchJson(`${RADIO_API}/json/url/${id}`, { headers: { 'User-Agent': userAgent() }, timeoutMs: 10000, maxBytes: 64 * 1024 }).catch(() => {});
   }
 
+  /**
+   * The stream address for a station id the map layer showed but no search returned: asked of Radio Browser itself by
+   * id (a fixed URL), so the address still comes only from the directory, never from the renderer.
+   */
+  async function lookup(id: string): Promise<string | null> {
+    try {
+      const res = await fetchJson(`${RADIO_API}/json/stations/byuuid/${id}`, { headers: { 'User-Agent': userAgent() }, timeoutMs: 15000, maxBytes: 256 * 1024 });
+      const n = normalizeStations(res.body);
+      remember(n.streams);
+      return n.streams.get(id) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   /** Answers app://atlas/radio-stream/<id>. */
   async function relay(id: string, signal: AbortSignal | null): Promise<Response> {
     if (!RADIO_UUID.test(id)) return new Response('Not found', { status: 404 });
-    const start = streams.get(id);
-    if (!start) return new Response('Search for the station first.', { status: 404 });
+    const start = streams.get(id) ?? await lookup(id);
+    if (!start) return new Response('The station is no longer listed.', { status: 404 });
     countClick(id);
     let url = start;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {

@@ -64,6 +64,8 @@ export interface TimelineFrame extends TimelineHazards {
     altM: number | null;
     heading: number | null;
     onGround: boolean | null;
+    /** Last reported name, added by incident replay; recorded frames carry none. */
+    label?: string;
   }[];
   /** Snapshots of area layers recorded by a watch-area recording (absent from older main processes). */
   layers?: Partial<Record<FrameLayer, RecordedLayerFrame>>;

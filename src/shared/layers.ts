@@ -6,9 +6,9 @@ import type { LineString, MultiPolygon, Polygon } from 'geojson';
 import type { FeedState, Freshness } from './types';
 import type { DwdWarning } from './dwd';
 
-export type LayerId = 'aircraft' | 'aircraftMil' | 'vessels' | 'satellites' | 'fires' | 'firePerimeters' | 'metar' | 'cyclones' | 'cameras' | 'transit' | 'airspace' | 'incidents' | 'dwd' | 'gnss' | 'launches' | 'rail' | 'bikeshare' | 'wildlife' | 'airQuality' | 'conflicts' | 'streetPhotos' | 'datacenters' | 'dams' | 'cables' | 'landslides' | 'trafficFlow' | 'milSites' | 'alpr';
+export type LayerId = 'aircraft' | 'aircraftMil' | 'vessels' | 'satellites' | 'fires' | 'firePerimeters' | 'metar' | 'cyclones' | 'cameras' | 'transit' | 'airspace' | 'incidents' | 'dwd' | 'gnss' | 'launches' | 'rail' | 'bikeshare' | 'wildlife' | 'airQuality' | 'conflicts' | 'streetPhotos' | 'datacenters' | 'dams' | 'cables' | 'landslides' | 'trafficFlow' | 'milSites' | 'alpr' | 'radio' | 'radioLive';
 
-export const LAYER_IDS: LayerId[] = ['aircraft', 'aircraftMil', 'vessels', 'satellites', 'fires', 'firePerimeters', 'metar', 'cyclones', 'cameras', 'transit', 'airspace', 'incidents', 'dwd', 'gnss', 'launches', 'rail', 'bikeshare', 'wildlife', 'airQuality', 'conflicts', 'streetPhotos', 'datacenters', 'dams', 'cables', 'landslides', 'trafficFlow', 'milSites', 'alpr'];
+export const LAYER_IDS: LayerId[] = ['aircraft', 'aircraftMil', 'vessels', 'satellites', 'fires', 'firePerimeters', 'metar', 'cyclones', 'cameras', 'transit', 'airspace', 'incidents', 'dwd', 'gnss', 'launches', 'rail', 'bikeshare', 'wildlife', 'airQuality', 'conflicts', 'streetPhotos', 'datacenters', 'dams', 'cables', 'landslides', 'trafficFlow', 'milSites', 'alpr', 'radioLive', 'radio'];
 
 export type Temporal = 'live' | 'delayed' | 'periodic' | 'forecast' | 'calculated' | 'interpolated' | 'simulated' | 'static';
 
@@ -23,7 +23,7 @@ export const TEMPORAL_LABEL: Record<Temporal, string> = {
   static: 'Static reference data',
 };
 
-export const LAYER_GROUPS = ['Air traffic', 'Sea and ground traffic', 'Space', 'Weather', 'Hazards', 'Cameras', 'Infrastructure', 'Military and surveillance', 'Nature'] as const;
+export const LAYER_GROUPS = ['Air traffic', 'Sea and ground traffic', 'Space', 'Weather', 'Hazards', 'Cameras', 'Infrastructure', 'Military and surveillance', 'Nature', 'Live radio'] as const;
 export type LayerGroup = (typeof LAYER_GROUPS)[number];
 
 export interface LayerMeta {
@@ -278,6 +278,34 @@ export const LAYERS: Record<LayerId, LayerMeta> = {
     coverage: 'These nine systems only, loaded when you zoom in over their city.',
     auth: 'None',
     pollSeconds: 120,
+    viewport: true,
+  },
+  radioLive: {
+    id: 'radioLive',
+    name: 'Scanner and air-traffic radio',
+    group: 'Live radio',
+    temporal: 'periodic',
+    temporalNote: 'Live audio relays of police, fire, dispatch and air-traffic radio, run by volunteers and listed in the Radio Browser directory (the list is refreshed every 30 minutes; the audio plays live). Select one to listen in the app. A listed relay may be offline. Very few list a location (fewer than 10 worldwide when checked on 2026-12-08), so most places and most aircraft have none; for your own area, use your own receiver (Radio page, Your receiver). Listening to police, emergency or air-traffic radio is illegal in some countries.',
+    source: 'Radio Browser (radio-browser.info)',
+    sourceUrl: 'https://www.radio-browser.info/',
+    license: 'Directory data public domain; audio belongs to each relay',
+    coverage: 'Worldwide, but only relays that list a location: a handful.',
+    auth: 'None',
+    pollSeconds: 1800,
+    viewport: false,
+  },
+  radio: {
+    id: 'radio',
+    name: 'Radio stations (broadcast)',
+    group: 'Live radio',
+    temporal: 'periodic',
+    temporalNote: 'Internet radio stations (news, talk, music) from the Radio Browser directory; the audio plays live. Select one to listen in the app. Each dot is where the station listed itself, usually its city, not its transmitter. The list is refreshed every 30 minutes and when the view moves.',
+    source: 'Radio Browser (radio-browser.info)',
+    sourceUrl: 'https://www.radio-browser.info/',
+    license: 'Directory data public domain; audio belongs to each station',
+    coverage: 'Stations that list a location: the most-played 400 near the view (up to 2,000 km), or worldwide when zoomed out.',
+    auth: 'None',
+    pollSeconds: 1800,
     viewport: true,
   },
   wildlife: {

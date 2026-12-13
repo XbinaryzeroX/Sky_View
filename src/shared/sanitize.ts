@@ -16,7 +16,7 @@ export function escapeHtml(v: unknown): string {
 
 /** Hosts whose links the app will open in the user's default browser. */
 export const EXTERNAL_LINK_HOSTS = [
-  'twelvedata.com', 'alphavantage.co', 'gdeltproject.org', 'tradingview.com', 'join-lemmy.org',
+  'radio-browser.info', 'twelvedata.com', 'alphavantage.co', 'gdeltproject.org', 'tradingview.com', 'join-lemmy.org',
   'weather.gov', 'noaa.gov', 'usgs.gov', 'naturalearthdata.com', 'census.gov', 'cesium.com', 'ollama.com',
   'adsb.lol', 'digitraffic.fi', 'celestrak.org', 'nasa.gov', 'arcgis.com', 'aviationweather.gov', 'ca.gov', 'mbta.com',
   'aisstream.io', 'opendata.aws', 'github.com', 'google.com', 'opendatacommons.org', 'creativecommons.org', 'sketchfab.com',

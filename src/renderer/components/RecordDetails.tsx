@@ -2,12 +2,13 @@ import { publicAirlineCallsign, type RouteInfo } from '../../shared/route';
 import { VehicleExtras } from './VehicleExtras';
 import { FlightCard } from './FlightCard';
 import { AtcListen } from './AtcListen';
+import { StationPlay } from './RadioPage';
 import { LaunchReplay } from './LaunchReplay';
-import { Building2, Cable, Camera, Clock, Cloud, Compass, Crosshair, Gauge, Globe2, Hash, Info, Leaf, Link2, MapPin, Mountain, Orbit, Plane, Scale, Shield, Ship, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { Building2, Cable, Camera, Clock, Cloud, Compass, Crosshair, Gauge, Globe2, Hash, Info, Leaf, Link2, MapPin, Mountain, Orbit, Plane, RadioTower, Scale, Shield, Ship, TriangleAlert, type LucideIcon } from 'lucide-react';
 import type { LayerGroup } from '../../shared/layers';
 
 /** One icon per layer category, shown in the details header so the kind of record reads at a glance. */
-const GROUP_ICON: Record<LayerGroup, LucideIcon> = { 'Air traffic': Plane, 'Sea and ground traffic': Ship, Space: Orbit, Weather: Cloud, Hazards: TriangleAlert, Cameras: Camera, Infrastructure: Cable, 'Military and surveillance': Shield, Nature: Leaf };
+const GROUP_ICON: Record<LayerGroup, LucideIcon> = { 'Air traffic': Plane, 'Sea and ground traffic': Ship, Space: Orbit, Weather: Cloud, Hazards: TriangleAlert, Cameras: Camera, Infrastructure: Cable, 'Military and surveillance': Shield, Nature: Leaf, 'Live radio': RadioTower };
 
 /** A key fact: icon, small label, bold value. */
 function Fact({ icon: Icon, label, children, wide }: { icon: LucideIcon; label: string; children: React.ReactNode; wide?: boolean }) {
@@ -94,6 +95,9 @@ interface Props {
 
 const PROP_LABEL: Record<string, string> = {
   icao24: 'ICAO address',
+  codec: 'Audio format',
+  bitrateKbps: 'Bit rate (kb/s)',
+  tags: 'Directory tags',
   groundTrackDeg: 'Ground track (°)',
   trueHeadingDeg: 'True heading (°)',
   directionSource: 'Map direction source',
@@ -551,6 +555,7 @@ export function RecordDetails(p: Props) {
         </div>
       )}
       {(p.layer === 'aircraft' || p.layer === 'aircraftMil') && <AtcListen record={r} />}
+      {(p.layer === 'radio' || p.layer === 'radioLive') && <StationPlay key={r.id} record={r} />}
       {p.layer === 'launches' && <LaunchReplay record={r} />}
       {p.layer === 'satellites' && <SatellitePasses key={r.id} record={r} savedPlaces={p.savedPlaces} />}
       {flightCard ? <details className="flight-report"><summary>Full source report</summary>{sourceReport}</details> : <><h3 className="sub">Details</h3>{moreRows}</>}

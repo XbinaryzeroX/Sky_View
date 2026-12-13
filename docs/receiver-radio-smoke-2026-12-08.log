@@ -1,0 +1,9 @@
+
+> atlas-watch@0.7.0 smoke
+> node scripts/smoke.mjs C:/Users/infob/Documents/Claude/Sky_View/docs/screenshots/receiver-radio-2026-12-08/smoke.png 60000
+
+Error occurred in handler for 'receiver:save': Error: Use your receiver’s private IP address (10.x, 172.16–31.x, 192.168.x or 127.0.0.1), not a host name or an internet address.
+SMOKE_SCRIPT {"saved":[{"label":"Test tower","kind":"airband","frequencyMhz":118.7,"idOk":true}],"test":{"ok":true,"message":"Connected. The receiver is sending audio (audio/mpeg)."},"refusedPublic":"Error invoking remote method 'receiver:save': Error: Use your receiver’s private IP address (10.x, 172.16–31.x, 192.168.x or 127.0.0.1), not a host name or an internet address.","missingMount":{"ok":false,"message":"The receiver has no stream at that address. Check the mount point (the part after the port)."},"listed":["Test tower","Wrong mount"],"stopButton":true,"testShown":"✓ Connected. The receiver is sending audio (audio/mpeg).","nowPlaying":{"className":"radio-now radio-playing","text":"Test towerYour receiver"}}
+SMOKE_RESULT {"globeReady":true,"errors":[],"locations":0,"alerts":518,"quakes":619,"nws":"ok","usgs":"ok"}
+SMOKE_FEEDS {"nws":"ok","nwsCount":518,"usgs":"ok","usgsCount":625,"nwsErr":null,"usgsErr":null}
+exit=0 screenshot=C:\Users\infob\Documents\Claude\Sky_View\docs\screenshots\receiver-radio-2026-12-08\smoke.png

@@ -1,5 +1,10 @@
-import { Resource, UrlTemplateImageryProvider, type Request } from 'cesium';
+import { RequestState, Resource, UrlTemplateImageryProvider, type Request } from 'cesium';
+import { isRefusal, TileBreaker } from '../../shared/tileBreaker';
 import { oceanMask } from './vectorTiles';
+
+/** One pause for both WorldCover years: they share wmts.terrascope.be and its per-address limit. */
+export const sentinelBreaker = new TileBreaker();
+const PAUSED = 'Sentinel-2 tiles paused: wmts.terrascope.be is refusing requests (rate limit)';
 
 const SIZE = 256, PAD = 28, EDGE = SIZE + 2 * PAD;
 const HALF_WORLD = Math.PI * 6378137;
@@ -44,10 +49,15 @@ function nativeTile(year: Year, x: number, y: number, level: number) {
   const key = `${year}/${level}/${wrappedX}/${y}`;
   let image = nativeTiles.get(key);
   if (!image) {
+    if (sentinelBreaker.paused(Date.now())) return Promise.reject(new Error(PAUSED));
     const url = worldCoverUrl(year).replace('{z}',String(level)).replace('{x}',String(wrappedX)).replace('{y}',String(y));
     image = fetch(url, {signal:AbortSignal.timeout(9000)}).then(async response => {
+      sentinelBreaker.record(!isRefusal(response.status), Date.now());
       if (!response.ok) throw Error('Native Sentinel-2 tile HTTP '+response.status);
       return createImageBitmap(await response.blob());
+    }, (error: unknown) => {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) sentinelBreaker.record(false, Date.now());
+      throw error;
     });
     nativeTiles.set(key,image);
     void image.catch(()=>{if(nativeTiles.get(key)===image)nativeTiles.delete(key);});
@@ -146,10 +156,21 @@ export class WorldCoverImageryProvider extends UrlTemplateImageryProvider {
     const parentZ=Math.min(7,level),scale=2**(level-parentZ);
     let source:Promise<ImageBitmap> | undefined;
     if(level>=8){
+      // While the host is refusing us, fail the tile without a request so the globe keeps the coarser imagery
+      // it already has (a failed imagery tile falls back to its loaded ancestor) instead of a hard-edged square.
+      if(sentinelBreaker.paused(Date.now()))return Promise.reject(new Error(PAUSED));
       const url=worldCoverUrl(this.year).replace('{z}',String(level)).replace('{x}',String(x)).replace('{y}',String(y));
       const data=new Resource({url,request}).fetchBlob();
       if(!data)return undefined;
-      source=data.then(blob=>createImageBitmap(blob));
+      source=data.then(blob=>{
+        sentinelBreaker.record(true,Date.now());
+        return createImageBitmap(blob);
+      },(error:unknown)=>{
+        const status=(error as {statusCode?:number}|null)?.statusCode;
+        // Cesium reports a cancelled request (tile no longer needed) with RequestState.CANCELLED, not a status.
+        if(request?.state!==RequestState.CANCELLED)sentinelBreaker.record(!isRefusal(status),Date.now());
+        throw error;
+      });
     }
     const footprint=this.parent(Math.floor(x/scale),Math.floor(y/scale),parentZ);
     return this.render(x,y,level,scale,footprint,source);

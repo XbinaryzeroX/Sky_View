@@ -1,6 +1,9 @@
 // IPC contract: channel names and runtime validation of every renderer
 // request. The main process rejects anything that does not match.
 
+import { trafficWatchInputSchema } from './trafficWatch';
+import { incidentQuerySchema } from './incident';
+import { dongleSettingsSchema, dongleTuneSchema } from './dongle';
 import { planExportSchema, planSchema } from './protectivePlan';
 import { KEYED_CAMERA_IDS } from './keyedCameras';
 import { z } from 'zod';
@@ -311,6 +314,11 @@ export const IPC = {
   launchesTimeline: 'launches:timeline',
   voiceTranscribe: 'voice:transcribe',
   radioSearch: 'radio:search',
+  /** The customer's own receiver streams (main/receiverRadio.ts); played at app://atlas/receiver-stream/<id>. */
+  receiverList: 'receiver:list',
+  receiverSave: 'receiver:save',
+  receiverRemove: 'receiver:remove',
+  receiverTest: 'receiver:test',
   /** Recent Sentinel-2 scenes for a drawn box, and a true-colour image of one scene cut to the box. */
   sentinelSearch: 'imagery:sentinelSearch',
   sentinelRender: 'imagery:sentinelRender',
@@ -319,6 +327,20 @@ export const IPC = {
   /** State of the local AI agent (MCP) bridge. */
   mcpStatus: 'mcp:status',
   recordingStatus: 'recording:status',
+  /** Watches of drawn areas for aircraft, ships and fire detections entering them (main/layers/trafficWatcher.ts). */
+  trafficWatchState: 'trafficWatch:state',
+  trafficWatchPut: 'trafficWatch:put',
+  trafficWatchRemove: 'trafficWatch:remove',
+  trafficWatchRead: 'trafficWatch:read',
+  /** Everything recorded in one area and time window, and a briefing of it (main/incident.ts). */
+  incidentReport: 'incident:report',
+  incidentExport: 'incident:export',
+  /** The customer's own USB dongle through rtl_tcp (main/dongle.ts); audio at app://atlas/dongle-stream/<token>. */
+  dongleGet: 'dongle:get',
+  dongleSave: 'dongle:save',
+  dongleTest: 'dongle:test',
+  dongleTune: 'dongle:tune',
+  dongleStop: 'dongle:stop',
   /** Position of the user's own ADS-B receiver (readsb receiver.json), when one is configured. */
   sdrReceiver: 'sdr:receiver',
   /** NOAA GFS 10 m wind forecast field for the wind layer. */
@@ -495,6 +517,29 @@ export const ipcArgSchemas = {
     country: z.string().regex(/^[A-Z]{2}$/).nullable(),
     near: z.object({ lat: z.number().finite().min(-90).max(90), lon: z.number().finite().min(-180).max(180) }).strict().nullable(),
   }).strict()]),
+  [IPC.trafficWatchState]: z.tuple([]),
+  [IPC.trafficWatchPut]: z.tuple([trafficWatchInputSchema]),
+  [IPC.trafficWatchRemove]: z.tuple([z.string().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/)]),
+  [IPC.trafficWatchRead]: z.tuple([z.array(z.string().min(1).max(80).regex(/^[A-Za-z0-9-]+$/)).max(1000)]),
+  [IPC.incidentReport]: z.tuple([incidentQuerySchema]),
+  [IPC.incidentExport]: z.tuple([incidentQuerySchema, z.enum(['html', 'pdf'])]),
+  [IPC.dongleGet]: z.tuple([]),
+  // The address rule (private or loopback IPv4 literal) is applied by the service, which explains a refusal.
+  [IPC.dongleSave]: z.tuple([dongleSettingsSchema]),
+  [IPC.dongleTest]: z.tuple([]),
+  [IPC.dongleTune]: z.tuple([dongleTuneSchema]),
+  [IPC.dongleStop]: z.tuple([]),
+  [IPC.receiverList]: z.tuple([]),
+  // The address rule itself (private IPv4 literal, no credentials) is applied by the service, which explains a refusal.
+  [IPC.receiverSave]: z.tuple([z.object({
+    id: z.string().regex(/^rx-[0-9a-f]{12}$/).nullable(),
+    label: z.string().trim().min(1).max(60),
+    url: z.string().trim().min(10).max(300).regex(/^https?:\/\//),
+    kind: z.enum(['airband', 'police', 'fire', 'ems', 'marine', 'other']),
+    frequencyMhz: z.number().finite().min(0.1).max(3000).nullable(),
+  }).strict()]),
+  [IPC.receiverRemove]: z.tuple([z.string().regex(/^rx-[0-9a-f]{12}$/)]),
+  [IPC.receiverTest]: z.tuple([z.string().regex(/^rx-[0-9a-f]{12}$/)]),
   [IPC.voiceTranscribe]: z.tuple([z.instanceof(Uint8Array).refine((b) => b.byteLength >= 1 && b.byteLength <= 1_000_000), z.enum(['audio/webm', 'audio/ogg', 'audio/mp4'])]),
   [IPC.weatherWind]: z.tuple([]),
   [IPC.tracksRange]: z.tuple([]),

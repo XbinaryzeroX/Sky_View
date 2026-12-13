@@ -1808,3 +1808,276 @@ The owner approved a check with their Google key. It did not run: no mesh was re
 **Verified.** New test in `tests/nyc-zoom-crash.test.ts`: 3,000 parked aircraft worldwide plus 5 at JFK under the camera. Against the previous code, one sync made 3,005 lookups (test failed). Now it makes 5, and two more syncs make none. Typecheck; full suite 111 files, 1,510 tests; production build.
 
 **Not verified.** The owner's live zoom with this build. The owner reproduces the freeze reliably and will retry.
+
+## 2026-11-23: Startup screen with the logo
+
+**Changed**
+- `index.html`: an inline startup screen (`#boot`) that paints before the app code loads. The new Sky_View mark rises in, its orbit draws itself, and the satellite travels the orbit (SVG `animateMotion`). Corners, the wordmark (letter by letter), an indeterminate loading bar and a status line follow. Inline CSS only (the CSP already allows `'unsafe-inline'` styles); no remote assets. Under `prefers-reduced-motion` everything shows still.
+- `src/shared/splash.ts`: when the screen may go (state loaded, globe built and first tiles loaded; or a startup error; or `SPLASH_MAX_MS` = 15 s, so a slow or offline network never traps the user), and the status text ("Loading your settings…", "Building the globe…", "Loading map tiles…").
+- `src/renderer/lib/splash.ts`: updates the status line and fades the screen out (650 ms ease-out, slight scale and blur), then removes it. Removed at once with the app's reduced-motion setting or the OS preference.
+- `Globe.tsx`: optional `onFirstTiles` prop, called once when the first visible tiles finish loading. `App.tsx` combines it with state and globe readiness.
+
+**Verified**
+- `tests/splash.test.ts` (4 tests): the dismiss rule, the time limit and the error path, the status text, and the `index.html` markup the renderer drives (ids, reduced-motion rule, no remote assets).
+- Typecheck; full suite 112 files, 1,514 tests (8 unrelated 5 s timeouts under parallel load on the first run; all pass with `--maxWorkers=4`). The production build has no built-in keys.
+- Animation frames captured from the built `index.html` at 0.25, 0.7, 1.3 and 2.6 s.
+- Built app, throwaway profile, LED monitor: the screen was gone 6.4 s after navigation, before the 15 s limit, so it left on readiness.
+
+**Not verified:** the fade itself on screen (captures show the before state and the removal), the packaged installer, and a slow-network start.
+
+## 2026-11-23: far-side markers, traffic on the road surface, lanes, decluttering, aircraft colours
+
+Reported with four screenshots: new conflict reports showed through the globe, simulated traffic floated above the
+roads, labels piled up (SIM tags, camera tags, aircraft at regional zoom), and a request for per-lane real-time traffic
+and white airliners / yellow military aircraft.
+
+What changed:
+
+- **Far-side markers** (`map/layerRender.ts`). The horizon cull cached each marker's last shown state. A refresh that
+  swaps in fresh graphics (conflicts, launches, AQHI, rail, wildlife, bike share) resets them to shown, and the cache
+  then skipped the hide. The cull now compares against the marker's current `show`. Test:
+  `tests/far-side-markers.test.ts` (fails on the previous code, checked by restoring it).
+- **Traffic on the road surface** (`map/trafficSim.ts`). Dots took heights from the globe terrain only, and 0 m above
+  the ellipsoid where terrain was not loaded: about 30 m above New York streets, and above Google's 3D surface. They now
+  sample the photoreal mesh when it shows (`Cesium3DTileset.getHeight`), else terrain, else the geoid (never the bare
+  ellipsoid). Heights near the camera (6 km) are re-sampled, 300 points every 400 ms, as tiles load. Lift is 0.6 m.
+  On the 3D surface the dots are depth-tested, so buildings and overpasses hide them.
+- **Lanes** (`shared/trafficSim.ts`). Dots are spread across lanes, offset sideways from the drawn line (3.2 m per lane,
+  centred on the line), with a stable lane per dot. The lane count comes from a source `lanes` property where one is
+  published (none of the current sources publish one), else 2 is assumed (`laneBasis: 'assumed'`). **No public source
+  used here publishes per-lane counts or speeds**: NYC DOT and Paris give one speed or state per road link, so every
+  lane moves at that link's measured or assumed speed. The lane spread is part of the simulation, not data.
+- **Decluttering.**
+  - Camera tags are spaced: nearest first, a tag that would touch a card or another tag is dropped (its camera keeps its
+    map marker). `MAX_TAGS` is down from 30 to 20.
+  - SIM tags: at most 10 (was 40), 150 × 60 px apart (was 90 × 30), only below 2.5 km (was 4 km), and kept clear of
+    camera cards and tags through a small screen-reservation module (`lib/screenReserve.ts`).
+  - Aircraft icons shrink with distance more steeply (`NearFarScalar(3e4, 1, 2.5e6, 0.38)`) in both the bulk and
+    entity paths.
+- **Aircraft colours** (`shared/aircraft.ts`, `TrafficBar.tsx`). Airliners are white, by ICAO type family or ADS-B size
+  category A3–A5, cargo airliners included. Military is yellow, by the military layer, the military flag or a fighter
+  type. Everything else is blue. The altitude colour ramp is replaced by a three-entry legend with text. Altitude stays
+  in each label and the details. The selection outline is now orange, since yellow means military.
+
+Verified: `npm run typecheck` passes. `npx vitest run --maxWorkers=4` gives 115 files and 1,523 tests, all passing.
+New tests: `far-side-markers`, `traffic-lanes` (surface seating, lane spread, lane basis), `aircraft-colors`, and a
+camera-tag spacing case in `group5`. `npm run build` passes with `ATLAS_WATCH_BUILTIN_KEYS` pointing at `{}`, and it
+printed "Built-in credential providers: none".
+
+Changed test: in `group5`, the first camera-card case asserted that every camera got a card or a tag. Spacing now drops
+tags that would overlap, so it asserts at most that number and at least one tag. The new spacing case checks the
+overlap rule directly.
+
+Not verified:
+
+- None of this was exercised in the running app.
+- The photoreal seating was not checked on Google's 3D tiles, because that is a metered request. It is covered by unit
+  tests with a stub surface only.
+- Neither the aircraft colours on live ADS-B data nor the decluttering at Midtown density were looked at.
+
+Remaining: an in-app check with a throwaway profile; real lane counts if a source with lane attributes is added.
+
+## 2026-11-23 (later): traffic lines "in the water", smoother cable lines
+
+**Traffic lines.** Reported: some traffic-flow lines looked off the road or in the East River near Corlears Hook.
+Checked against the source and an independent map:
+
+- NYC Open Data (`i4gi-tjb9`, free, no key) was fetched for every FDR Drive link. The encoded line of each
+  NYC DOT FDR link between 40.705° and 40.725° N was compared with OpenStreetMap's `FDR Drive` ways, fetched once
+  from the public Overpass API for this diagnosis only (the app does not use Overpass).
+- Every published point is within 25 m of OSM's FDR Drive except three on FDR S near the Brooklyn Bridge (33, 32 and
+  46 m).
+- The app draws the published lines without any offset.
+- In the running app (dev smoke, throwaway profile, keyless Atlas imagery, top-down and tilted views at Corlears Hook)
+  both directions and their simulated dots sit on the drive. Screenshots:
+  `docs/screenshots/cables-traffic-2026-11-23/fdr-corlears-hook-*.png`.
+
+The reported view was not reproduced. No change was made to the traffic geometry: shapes are drawn as published and
+never repaired. Not yet known: the exact place, basemap, imagery year and 2D/3D mode of the user's view.
+
+**Cable lines.** Under-water cables were ground-clamped polylines, which broke into beads at ocean scale. They are now
+one batched geodesic `PolylineGeometry` primitive 60 m above the sea surface. The terrain draws the sea at 0 m, and the
+globe still hides the far side. Corners are rounded for display by `smoothCableLine` (`shared/cables.ts`): each
+corner becomes a short curve that starts and ends at most 12 km, and at most a quarter of the leg, from the mapped
+vertex. Ends are kept. The date line is unwrapped. The layer note says so. Record details and picking keep the
+mapped points. Under-ground cables stay ground-clamped and unsmoothed.
+
+Verified:
+
+- `npm run typecheck` passes.
+- `npx vitest run --maxWorkers=4` gives 116 files and 1,527 tests, all passing. This includes the new
+  `tests/cable-smoothing.test.ts` (ends kept, corner limit, short legs, date line).
+- `npm run build` passes with no built-in keys ("Built-in credential providers: none").
+- Dev smoke with a throwaway profile shows solid, continuous cable lines with rounded corners:
+  `cables-smoothed-atlantic.png`.
+
+Not verified: the cable look over Indonesia (the smoke view opened on the Atlantic), cable picking, and the selected
+cable highlight in the app.
+
+## 2026-12-06: in-app check of the 2026-11-23 fixes
+
+Ran the built app (`dist` from 2026-12-03, which contains commit 6609a19e) through
+the smoke view route (`ATLAS_WATCH_SMOKE_VIEWS`). It used a throwaway profile and database, which were deleted afterwards, and live public feeds.
+No metered or keyed service was used. Screenshots: [docs/screenshots/app-verify-2026-12-06/](screenshots/app-verify-2026-12-06/).
+
+Verified in the running app:
+
+- **Aircraft colours on live ADS-B data:** 1,292 aircraft and 53 to 58 military records loaded. Airliners draw white and other aircraft blue around New York and
+  Washington. Military aircraft draw yellow (seen over central Java). Few yellow marks fall inside the U.S. views
+  because the military count in the HUD is worldwide.
+- **Camera tag decluttering in Midtown** (1.5 km and 3 km, pitched): 20 tags (the cap), 0 overlapping tag or card boxes
+  measured from the DOM. No picture cards appear at 1.5 km, as designed: cards start at 900 m.
+- **Smoothed cables over Java:** corners are rounded and ends meet the landing points. Picking works on the smoothed line:
+  3 of 3 points placed on a visible cable returned `way-1114900235`.
+- **Startup screen:** `#boot` was removed by the time the first view loaded.
+
+Not verified: the selected-cable highlight, the fade animation itself, simulated traffic on Google photoreal tiles
+(metered), the packaged installer and upgrades. Also seen: the imagery layer logged 58 tile failures over the run,
+leaving dark square gaps near the Java Sea. `titiler.terrascope.be` cancelled or failed 11 of 16 requests. Not investigated.
+
+## 2026-12-06: Sentinel-2 imagery gaps were Terrascope rate limiting
+
+The in-app check above left hard-edged light and dark squares over the Java Sea. The cause is on the publisher's side:
+`wmts.terrascope.be` answers bursts with `HTTP/1.0 429 Too Many Requests` from its load balancer (`Server: BigIP`),
+with no `Retry-After` and no CORS headers. The renderer therefore sees a bare `net::ERR_FAILED` and can't read the status.
+The per-origin cooldown in `feeds/http.ts` covers only main-process requests, so the app kept asking. Measured in the app: one
+Java view made 114 tile requests and 74 failed. A later run had 132 of 134 fail, and even a plain `fetch` of the same URLs from the page
+failed. curl from the same address got 429. Earlier that day, the same tiles returned 200 with correct CORS headers
+(`Access-Control-Allow-Origin: app://atlas`). Terrascope documents quotas and added rate limiting after a load surge
+([quotas](https://docs.terrascope.be/QuotasAndLimitations.html),
+[EODC forum](https://discuss.eodc.eu/t/living-planet-symlposium-terrascope-backend-load/389)). No WMTS number is published.
+My own probing that day (three smoke runs and a 96-tile curl burst) probably made the throttling worse.
+
+Change:
+
+- `src/shared/tileBreaker.ts` (new): `TileBreaker` pauses a host after at least 8 refusals that are at least half of the last 20
+  outcomes. The pause is 60 s and doubles on each repeat up to 15 min; a success resets it. `isRefusal` counts no status, 429 and 5xx,
+  but not 404.
+- `src/renderer/map/worldCover.ts`: one `sentinelBreaker` for both WorldCover years. Level 8+ tiles and the native-tile
+  fallback for the footprint record their outcome. While paused, they fail at once with a message naming the rate limit,
+  so the globe keeps the coarser imagery it already has instead of drawing raw squares. Cancelled requests are not counted.
+- `Globe.tsx`: the diagnostics include `sentinel` (paused, until, trips).
+
+Verified: `tests/tile-breaker.test.ts` (5 tests), typecheck, the full suite (118 files, 1,536 tests), and the production build
+with `ATLAS_WATCH_BUILTIN_KEYS` set to `{}` ("Built-in credential providers: none"). In the app, with a throwaway profile, a 900 km view over Java
+and then a move east, while Terrascope was throttling this address: the pause tripped once, `wmts.terrascope.be` saw 46 requests
+across both views (134 for one view before), and the Java Sea showed no hard-edged squares. Before and after:
+[docs/screenshots/sentinel-throttle-2026-12-06/](screenshots/sentinel-throttle-2026-12-06/).
+
+Not verified: the behaviour once the throttle lifts. Tiles that failed during a pause load again only when the globe
+requests them again, for example after the view moves. Also not verified: whether 46 requests per view stays under Terrascope's limit,
+which is unpublished. Not shown in the UI: the pause appears only in diagnostics, not as a notice on the map.
+
+## 2026-12-08: Your own radio receiver on the Radio page
+
+What changed:
+- New "Your receiver" tab on the Radio page plays live audio from the customer's own SDR receiver, streamed by Icecast on their computer or network. It is the legal way to get airband, police and fire audio into the app: LiveATC's and Broadcastify's terms forbid another app playing their streams without consent or a licence.
+- `src/shared/receiverRadio.ts`: channel model, the address rule (literal private IPv4 only, no credentials, no playlists), parsing of stored channels on read, and matching of airband channels to published airport frequencies (5 kHz tolerance, so 8.33 kHz channel names match).
+- `src/main/receiverRadio.ts`: channels stored in the `meta` table (`config:receiver-radio`, at most 24), Test, and the relay at `app://atlas/receiver-stream/<id>`. The relay connects only to the saved literal address (no DNS), follows no redirects, passes audio types only, allows 4 open streams, ends a stream after 12 hours, and never puts the address in a message. This is the third reviewed direct network path in the main process, after the Lemmy image loader and the Radio Browser relay.
+- IPC: `receiver:list`, `receiver:save`, `receiver:remove`, `receiver:test` in all five places. The protocol route is in `security.ts`.
+- `radioPlayer.ts` plays either a directory station or a receiver channel; the now-playing bar says "Your receiver".
+- ATC panel: a play button for each saved airband channel whose frequency one of the nearest airports publishes.
+- Sources: [RTLSDR-Airband](https://github.com/charlie-foxtrot/RTLSDR-Airband), [SDRTrunk](https://github.com/DSheirer/sdrtrunk), [LiveATC terms](https://www.liveatc.net/legal/), [RadioReference: Integrating Feeds](https://wiki.radioreference.com/index.php/Integrating_Feeds).
+
+Verified:
+- Typecheck passes. Full suite: 127 files, 1,621 tests pass (`--maxWorkers=4`).
+- New `tests/receiver-radio.test.ts` (24 tests): the address rule, stored-channel parsing, frequency matching, the service through IPC, the channel limit, and the relay against an in-process server on 127.0.0.1 (audio passes; a web page, a redirect, a password prompt and a missing mount are refused without the address in the message; a closed port is reported plainly), and the ATC button. 10 rejection cases were added to `tests/ipc-security.test.ts`. The test that found it: a `null` stored row crashed parsing before the fix.
+- Build with `ATLAS_WATCH_BUILTIN_KEYS` pointing at `{}`: `Built-in credential providers: none`.
+- App check: dev smoke with a throwaway profile and `scripts/qa-receiver-radio.js`, against a 32 kb/s MP3 tone on 127.0.0.1:18765 sent at real-time pace (a stand-in for Icecast, made with ffmpeg). Log: `docs/receiver-radio-smoke-2026-12-08.log`. Screenshots: `docs/screenshots/receiver-radio-2026-12-08/` (`receiver-tab.png`, `now-playing.png`).
+  - Save, list and Test worked ("Connected. The receiver is sending audio (audio/mpeg).").
+  - A Broadcastify address was refused with the private-address explanation; a wrong mount point was reported as such.
+  - Play reached the playing state; the now-playing bar read "Test tower · Your receiver". The stream stayed connected until the app quit.
+  - `globeReady: true`, no renderer errors.
+
+Not verified:
+- A real SDR receiver, RTLSDR-Airband, SDRTrunk or Icecast server. Only a local MP3 stand-in was played.
+- An endless WAV test stream stayed at "Connecting…" in the app; MP3 (what RTLSDR-Airband and SDRTrunk send to Icecast) played. Other formats (Ogg, AAC) were not tried.
+- The ATC panel button in the running app (needs a selected aircraft near an airport). It is covered by a render test only.
+- HTTPS streams with a self-signed certificate are refused by design; the message suggests the http:// address.
+- Packaged app and installer.
+
+Remaining work:
+- Try it with real hardware: an RTL-SDR dongle, RTLSDR-Airband with an Icecast output, and one airport frequency.
+- Optional: auto-reconnect when a long stream drops.
+
+## 2026-12-08: Radio stations map layer
+
+Why: the user compared Sky_View with God's Eye View (github.com/bilawalsidhu/gods-eye-view). Its code shows it uses no LiveATC audio: its radio comes from the Radio Browser directory (`server/providers/radio/`), queried by tags including `aviation` and `scanner`, with the stations drawn on the globe. This adds the same kind of layer. LiveATC itself was checked on the same day: its pages, playlists and stream host all answer automated requests with Cloudflare's bot check (HTTP 403), so it cannot be played without consent.
+
+What changed:
+- New layer `radio` ("Radio stations (Radio Browser)") in a new layer group, Radio. Keyless, view-based, refreshed every 30 minutes.
+- `src/shared/radio.ts`: `radioLayerUrls` (fixed search URLs: located stations near the view or worldwide, plus four relay tags) and `stationRecords` (located stations only).
+- `src/main/layers/fetchers.ts`: `fetchRadioStations`. Requests are sequential; a failed main list fails the refresh, and a failed tag list only adds a note.
+- `src/main/radio.ts`: the relay looks up a station id that no search returned with `/json/stations/byuuid/<id>`.
+- Rendering: batched points (`updateStaticPoints`) with a style per kind (shape and colour); depth-tested so stations behind the globe stay hidden.
+- Record details: `StationPlay` (Play/Stop, status, legal note for relays); field labels for format, bit rate and tags.
+- `radio-browser.info` added to the external link hosts (the layer's source link).
+
+Verified:
+- Typecheck passes. Full suite: 128 files, 1,631 tests pass (`--maxWorkers=4`). New `tests/radio-layer.test.ts` (10 tests): request URLs near the view, worldwide fallback, date line and radius cap, located-only records, fetcher merge, main-list failure and partial failure, layer metadata, the relay's lookup by id (refused before connecting, no network), and the play control.
+- Build with an empty keys file: `Built-in credential providers: none`.
+- App check: dev smoke with a throwaway profile and `scripts/qa-radio-layer.js`, against the live Radio Browser directory. Log: `docs/radio-layer-smoke-2026-12-08.log`. Screenshots: `docs/screenshots/radio-layer-2026-12-08/` (updated by the split below).
+  - Over London: state `ok`, 373 located stations within 288 km, 0 relays (the note says so).
+  - Clicking an isolated dot selected exactly that station (`rec|radio|<id>`).
+  - Polish Radio London played: "Playing live", with the now-playing bar.
+  - An earlier run: Luton Urban Radio was offline, and the panel said "The station stopped or sent no audio. Try another station."
+  - An earlier run before the camera moved: 371 stations worldwide, 2 scanner relays and 1 air-traffic relay.
+  - `globeReady: true`, no renderer errors.
+
+Not verified:
+- How the layer looks zoomed out over the whole globe with 400 dots, and its frame-time cost. Not measured.
+- A scanner or air-traffic relay played from the map. None was near London.
+- Packaged app and installer.
+
+Remaining work:
+- None required. Coverage of relays depends on volunteers listing them in Radio Browser.
+
+### Split into a Live radio category, 2026-12-08
+
+At the user's request the layer became two layers in a category named **Live radio**:
+- `radioLive`, "Scanner and air-traffic radio": six tag searches worldwide, relays only.
+- `radio`, "Radio stations (broadcast)": the near-view list with relays removed.
+
+`radioLayerUrls` now builds one URL; `liveRadioUrls` builds the tag searches. The live layer fails only when every search fails.
+
+Verified:
+- Typecheck passes. Full suite: 128 files, 1,633 tests pass. `tests/radio-layer.test.ts` now has 12 tests: tag URLs, the relay filter (a news station tagged "police" is dropped), partial and total failure, and the category.
+- Build with an empty keys file: `Built-in credential providers: none`.
+- App check with `scripts/qa-radio-layer.js` (log `docs/radio-layer-smoke-2026-12-08.log`):
+  - Broadcast: 373 stations within 288 km of London. Clicking an isolated dot picked that station. Capital played: "Playing live".
+  - Live: 3 relays worldwide (SomaFM SF Police Scanner, SomaFM SF 10-33, Matthew Seibel Skylord). SomaFM SF Police Scanner played: "Playing live".
+  - Screenshots: `london-playing.png` (scanner relay playing over the London broadcast dots) and `live-radio-category.png` (the Live radio category with both layers on).
+
+Not verified: frame-time cost of the zoomed-out globe; the air-traffic relay was not played; packaged app.
+
+## 2026-12-13: Traffic watches, incident replay, and tuning your own dongle
+
+Why: three things a view-only globe cannot do, since it shows only what is on screen while it is open: notices when aircraft, ships or fires enter an area; replay of an area and time as one timeline with a briefing; and "select a plane, hear its tower" through the customer's own RTL-SDR dongle.
+
+What changed:
+- Traffic watches (`src/shared/trafficWatch.ts`, `src/main/layers/trafficWatcher.ts`, `src/renderer/components/TrafficWatchControl.tsx`): per drawn area, kinds emergency code, military aircraft, any aircraft, tanker (AIS 80–89), any ship and new fire detection. The first check is a baseline; an arrival is seen inside and not seen there in the last 20 minutes; positions older than 10 minutes and aircraft reported on the ground are ignored; fires count once, if acquired after the watch started. Runs inside the layer manager, reuses live layers, shares rate-limit pauses, and subscribes AISStream to watched sea areas (`aisstream.ts` now takes several extra boxes). Notices in the bell with Replay; optional Windows notification (`Notification` in `main.ts`, at most one a minute per area; `setAppUserModelId` set to the installer's app id). Fixes and names seen inside are recorded.
+- Storage (additive): `traffic_watch_rules`, `traffic_watch_events`, `traffic_watch_seen` (cascade with the area), `track_labels` (last reported name per tracked object) and `fire_detections` (each once, up to 300,000, pruned with movement retention). The layer manager also records labels for aircraft and ship layers and every fire detection it loads.
+- Incident replay (`src/shared/incident.ts`, `src/main/incident.ts`, `src/renderer/components/IncidentPanel.tsx`): area outline or view box, window up to 7 days; vehicles' first and last fix inside, fires, history alerts and quakes with a point inside, watch notices, and the recorded stretches. Play on map uses the existing playback with the window as its bounds (`PlaybackBar` `window` prop), opens at the first recorded stretch, limits points to the area with their names, and draws fires from their overpass time (`Globe` `incidentFires`). Standalone HTML/PDF briefing (`BRIEFING_STYLE` exported from `briefing.ts`). Entry points: Playback menu, Replay this area, Replay on a notice.
+- Dongle (`src/shared/dongle.ts`, `src/shared/demod.ts`, `src/main/dongle.ts`, `src/renderer/components/DongleSetup.tsx`): rtl_tcp protocol (greeting, 5-byte commands), literal private or loopback IPv4 only, tuned 200 kHz above the channel; 1.024 MS/s → 128 kS/s → 16 kS/s with windowed-sinc FIRs; AM envelope with carrier AGC, or FM discriminator; squelch 8 dB above a noise floor measured beside the channel (64-point FFT, median of the bins 12–28 kHz either side), so a transmission already on the air at tune time is not taken for noise. Audio relay `app://atlas/dongle-stream/<token>` (new token per tune, one listener), played through Web Audio in `radioPlayer.ts`. ATC panel: Tune your dongle to <airport> <service> <MHz>, and Tune on each published frequency.
+- IPC (all five places, strict schemas, rejection cases in `tests/ipc-security.test.ts`): `trafficWatch:state|put|remove|read`, `incident:report|export`, `dongle:get|save|test|tune|stop`; pushes `trafficWatch:changed`, `trafficWatch:open`, `dongle:status`.
+- `scripts/fake-rtl-tcp.mjs`: development stand-in for rtl_tcp (synthetic AM test tone, 3 s on and 2 s off, loopback only).
+
+Verified:
+- Typecheck passes. Full suite: 124 files, 1,649 tests pass. New: `tests/traffic-watch.test.ts`, `tests/incident.test.ts`, `tests/demod.test.ts`, `tests/dongle.test.ts` (with an in-process loopback rtl_tcp stand-in) and `tests/traffic-incident-ui.test.ts`, plus IPC rejection cases. The squelch tests failed before the noise-floor change. (`tests/dwd-cap.test.ts` compares fixture hashes and fails in a checkout that converts its XML fixtures to CRLF; it passes with the committed LF files.)
+- Demodulator cost: 20–23 ms per second of 1.024 MS/s samples in the test run, about 2% of one core.
+- Build with an empty keys file: `Built-in credential providers: none`.
+- App checks on the built app, throwaway profiles. Logs: `docs/traffic-watch-smoke-2026-12-13.log`, `docs/dongle-smoke-2026-12-13.log`. Screenshots: `docs/screenshots/traffic-watch-2026-12-13/`, `docs/screenshots/dongle-2026-12-13/`.
+  - Traffic watch over a London box (live adsb.lol, no layer on): first check 28 aircraft inside, recorded as a baseline with no notices; second check 101 s later, 5 arrivals saved and shown in the bell with Replay. Map tools showed "Traffic watch · On · 3 kinds", 8 saved notices and the source status. An earlier run had also reported aircraft taxiing at Heathrow (0 ft); on-ground aircraft are now ignored, with a test.
+  - Incident replay of that area: 36 named vehicles, 94 fixes in 1 recorded stretch, 8 notices; Play on map opened at the first recorded fix, limited to the area with callsigns; a timeline click moved the cursor (32 fixes in view).
+  - Dongle against the stand-in: Test read "Tuner: R820T"; Tune and play streamed audio; the meter showed signal and squelch state; the squelch was open while the carrier was on (including at tune time), closed in the gap (−56 dBFS) and reopened. From a selected aircraft near Heathrow the ATC panel offered "Tune your dongle to EGLF Tower 122.500"; pressing it tuned and played, and the now-playing bar read "Your dongle, live".
+  - `globeReady: true` and no renderer errors in every run.
+
+Not verified:
+- A real RTL-SDR dongle and real rtl_tcp: only synthetic test signals. Real airband audio quality, gain settings and frequency correction are untested.
+- Whether a Windows notification appeared on screen, and its click-to-open (the code path ran; the toast was not captured).
+- Ship and fire watches against live feeds (tests with fixtures only); no military or emergency arrival occurred during the London runs.
+- Briefing export through the save dialog in the app (the HTML is unit-tested).
+- Packaged app and installer.
+
+Remaining work:
+- Try the dongle path with real hardware and one airport frequency.
